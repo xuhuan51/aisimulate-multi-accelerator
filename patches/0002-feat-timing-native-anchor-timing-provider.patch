@@ -1,0 +1,696 @@
+From 4d58d13a86fb6b9c0917bf49af684e2905bd6027 Mon Sep 17 00:00:00 2001
+From: xuhuan51 <183970373+xuhuan51@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 06:34:41 +0000
+Subject: [PATCH] feat(timing): add native AnchorTimingProvider for lightweight
+ cross-TP/DP/chunk generalization
+
+---
+ crates/core/src/engine/config.rs         |   3 +
+ crates/core/src/engine/mod.rs            |   4 +-
+ crates/core/src/engine/timing.rs         | 397 +++++++++++++++++++++++
+ crates/core/src/python.rs                |  12 +-
+ crates/core/src/replay/spec.rs           |   7 +-
+ python/aisim/src/aisim/compiler.py       |  40 +++
+ python/aisim/src/aisim/config/engine.py  |  57 +++-
+ python/aisim/src/aisim/recommend.py      |   4 +
+ python/aisim/src/aisim/sweeper/deploy.py |  10 +-
+ 9 files changed, 523 insertions(+), 11 deletions(-)
+
+diff --git a/crates/core/src/engine/config.rs b/crates/core/src/engine/config.rs
+index e561df9e..d449f19b 100644
+--- a/crates/core/src/engine/config.rs
++++ b/crates/core/src/engine/config.rs
+@@ -2655,6 +2655,9 @@ impl EngineConfig {
+                     "fixed decode latency must be finite and non-negative"
+                 );
+             }
++            TimingModelConfig::Anchor(anchor) => {
++                anchor.validate()?;
++            }
+             TimingModelConfig::External { provider, .. } => {
+                 ensure!(
+                     !provider.trim().is_empty(),
+diff --git a/crates/core/src/engine/mod.rs b/crates/core/src/engine/mod.rs
+index 4ebba305..309f717e 100644
+--- a/crates/core/src/engine/mod.rs
++++ b/crates/core/src/engine/mod.rs
+@@ -91,8 +91,8 @@ pub use scheduler::{
+ #[cfg(all(test, feature = "python"))]
+ pub(crate) use timing::tests::assert_phase_bits;
+ pub use timing::{
+-    DecodeWork, IterationMs, MixedPassMs, PrefillTotals, PrefillWork, RankWork,
+-    TimingEvidenceSource, TimingEvidenceSummary, TimingModel, TimingModelConfig,
++    AnchorTimingConfig, DecodeWork, IterationMs, MixedPassMs, PrefillTotals, PrefillWork,
++    RankWork, TimingEvidenceSource, TimingEvidenceSummary, TimingModel, TimingModelConfig,
+     TimingOperationEvidence, TimingPhaseEvidence, VisionShape,
+ };
+ #[cfg(feature = "python")]
+diff --git a/crates/core/src/engine/timing.rs b/crates/core/src/engine/timing.rs
+index 406f7d97..b3aeeb83 100644
+--- a/crates/core/src/engine/timing.rs
++++ b/crates/core/src/engine/timing.rs
+@@ -1209,6 +1209,159 @@ pub struct TimingEvidenceSummary {
+ }
+ 
+ /// Serializable timing-provider selection.
++/// Parameters for a lightweight single-node anchor timing model that generalizes
++/// across TP, DP, chunk size, and dynamic decode batch size without op-level tables.
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++pub struct AnchorTimingConfig {
++    /// Attention TP width of the single-node anchor measurement.
++    #[serde(default = "default_one_u32")]
++    pub ref_tp: u32,
++    /// Prompt token count used when measuring `t_prefill_ref_ms`.
++    pub ref_input_tokens: usize,
++    /// Chunk size used when measuring `t_prefill_ref_ms`.
++    #[serde(default = "default_ref_chunk_size")]
++    pub ref_chunk_size: usize,
++    /// Steady-state single-request prefill latency (ms) at `(ref_tp, ref_input_tokens, ref_chunk_size)`.
++    pub t_prefill_ref_ms: f64,
++    /// Pure decode latency (ms) at batch size 1 on `ref_tp`.
++    pub t_decode_b1_ms: f64,
++    /// Additional decode latency (ms) per extra active request above batch size 1 on `ref_tp`.
++    #[serde(default)]
++    pub decode_slope_ms: f64,
++    /// Target worker attention TP width; defaults to `ref_tp` when omitted.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub target_tp: Option<u32>,
++    /// Target worker attention DP width (default 1).
++    #[serde(default = "default_one_u32")]
++    pub target_dp: u32,
++    /// Target worker chunked-prefill token budget; defaults to `ref_chunk_size` when omitted.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub target_chunk_size: Option<usize>,
++    /// Number of nodes spanned by one worker instance (default 1).
++    #[serde(default = "default_one_u32")]
++    pub target_nodes: u32,
++    /// Exponent for scaling prefill latency with `(ref_tp / target_tp)`.
++    #[serde(default = "default_prefill_tp_exp")]
++    pub prefill_tp_exp: f64,
++    /// Exponent for scaling full-step decode latency (base + slope) with `(ref_tp / target_tp)`.
++    #[serde(default = "default_decode_tp_exp")]
++    pub decode_tp_exp: f64,
++    /// Multiplicative chunk-splitting overhead per halving below `ref_chunk_size`.
++    #[serde(default = "default_chunk_overhead_coeff")]
++    pub chunk_overhead_coeff: f64,
++    /// Optional fixed launch overhead (ms) added per non-empty prefill pass.
++    #[serde(default)]
++    pub prefill_fixed_overhead_ms: f64,
++    /// Optional weight on `prefix_tokens` (prior-chunk/cached KV read) during prefill.
++    #[serde(default)]
++    pub prefill_prefix_weight: f64,
++    /// Context length (tokens) at which `decode_slope_ms` was measured.
++    #[serde(default = "default_decode_ctx_ref_tokens")]
++    pub decode_ctx_ref_tokens: usize,
++    /// Extra decode KV-read latency (ms per 1K tokens above `decode_ctx_ref_tokens` per active request).
++    #[serde(default)]
++    pub decode_kv_ms_per_1k_tokens: f64,
++    /// Inter-node collective penalty (ms) added per decode step when `target_nodes > 1`.
++    #[serde(default)]
++    pub cross_node_decode_ms: f64,
++    /// Per-step DP-Attention sync overhead (ms) added when `target_dp > 1`.
++    #[serde(default)]
++    pub dp_attn_sync_ms: f64,
++    /// When true and attention DP > 1 (e.g. MoE with `--enable-dp-attention --ep-size 1`),
++    /// price each group pass with lockstep FFN across `target_tp * dp` devices.
++    #[serde(default)]
++    pub dp_prefill_lockstep: bool,
++    /// Reserved expert-parallel size (default 1 = no EP All-to-All overhead).
++    #[serde(default = "default_one_u32")]
++    pub ep_size: u32,
++    /// Reserved EP All-to-All communication overhead (ms/step) when `ep_size > 1`.
++    #[serde(default)]
++    pub ep_all2all_ms: f64,
++    /// Reserved EP expert-routing imbalance factor (> 0) on decode batch compute when `ep_size > 1`.
++    #[serde(default = "default_one_f64")]
++    pub ep_skew: f64,
++}
++
++const fn default_one_u32() -> u32 {
++    1
++}
++
++const fn default_one_f64() -> f64 {
++    1.0
++}
++
++const fn default_ref_chunk_size() -> usize {
++    8192
++}
++
++const fn default_decode_ctx_ref_tokens() -> usize {
++    4096
++}
++
++const fn default_prefill_tp_exp() -> f64 {
++    0.50
++}
++
++const fn default_decode_tp_exp() -> f64 {
++    0.35
++}
++
++const fn default_chunk_overhead_coeff() -> f64 {
++    0.08
++}
++
++impl AnchorTimingConfig {
++    pub fn validate(&self) -> Result<()> {
++        ensure!(self.ref_tp > 0, "anchor ref_tp must be positive");
++        ensure!(
++            self.ref_input_tokens > 0,
++            "anchor ref_input_tokens must be positive"
++        );
++        ensure!(
++            self.ref_chunk_size > 0,
++            "anchor ref_chunk_size must be positive"
++        );
++        ensure!(
++            self.target_tp.is_none_or(|tp| tp > 0),
++            "anchor target_tp must be positive when set"
++        );
++        ensure!(self.target_dp > 0, "anchor target_dp must be positive");
++        ensure!(
++            self.target_chunk_size.is_none_or(|c| c > 0),
++            "anchor target_chunk_size must be positive when set"
++        );
++        ensure!(self.target_nodes > 0, "anchor target_nodes must be positive");
++        ensure!(self.ep_size > 0, "anchor ep_size must be positive");
++        for (name, val) in [
++            ("t_prefill_ref_ms", self.t_prefill_ref_ms),
++            ("t_decode_b1_ms", self.t_decode_b1_ms),
++            ("decode_slope_ms", self.decode_slope_ms),
++            ("chunk_overhead_coeff", self.chunk_overhead_coeff),
++            ("prefill_fixed_overhead_ms", self.prefill_fixed_overhead_ms),
++            ("prefill_prefix_weight", self.prefill_prefix_weight),
++            ("decode_kv_ms_per_1k_tokens", self.decode_kv_ms_per_1k_tokens),
++            ("cross_node_decode_ms", self.cross_node_decode_ms),
++            ("dp_attn_sync_ms", self.dp_attn_sync_ms),
++            ("ep_all2all_ms", self.ep_all2all_ms),
++        ] {
++            ensure!(
++                val.is_finite() && val >= 0.0,
++                "anchor {name} must be finite and non-negative, got {val}"
++            );
++        }
++        ensure!(
++            self.prefill_tp_exp.is_finite() && self.decode_tp_exp.is_finite(),
++            "anchor TP scaling exponents must be finite"
++        );
++        ensure!(
++            self.ep_skew.is_finite() && self.ep_skew > 0.0,
++            "anchor ep_skew must be finite and positive, got {}",
++            self.ep_skew
++        );
++        Ok(())
++    }
++}
++
+ #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+ #[serde(rename_all = "snake_case", tag = "type")]
+ pub enum TimingModelConfig {
+@@ -1217,6 +1370,8 @@ pub enum TimingModelConfig {
+     Polynomial,
+     /// Deterministic constant latency, primarily useful for parity fixtures.
+     Fixed { prefill_ms: f64, decode_ms: f64 },
++    /// Lightweight single-node anchor model with dynamic batch/TP/DP/chunk generalization.
++    Anchor(AnchorTimingConfig),
+     /// Process-local provider loaded by a Runner or binding.
+     External {
+         #[serde(deserialize_with = "deserialize_timing_provider")]
+@@ -1627,6 +1782,173 @@ impl TimingModel for FixedTimingModel {
+     }
+ }
+ 
++struct AnchorTimingModel {
++    cfg: AnchorTimingConfig,
++}
++
++impl AnchorTimingModel {
++    fn resolved_tp(&self) -> u32 {
++        self.cfg.target_tp.unwrap_or(self.cfg.ref_tp).max(1)
++    }
++
++    fn resolved_chunk(&self) -> usize {
++        self.cfg
++            .target_chunk_size
++            .unwrap_or(self.cfg.ref_chunk_size)
++            .max(1)
++    }
++
++    fn prefill_phase_ms(&self, new_tokens: usize, prefix_tokens: usize, effective_tp: u32) -> f64 {
++        if new_tokens == 0 {
++            return 0.0;
++        }
++        let tp_factor = (f64::from(self.cfg.ref_tp) / f64::from(effective_tp.max(1)))
++            .powf(self.cfg.prefill_tp_exp);
++        let chunk_ratio =
++            (self.cfg.ref_chunk_size as f64 / self.resolved_chunk() as f64).max(1.0);
++        let chunk_factor = 1.0 + self.cfg.chunk_overhead_coeff * chunk_ratio.log2().max(0.0);
++        let eff_tokens =
++            new_tokens as f64 + self.cfg.prefill_prefix_weight * prefix_tokens as f64;
++        let compute_ms = self.cfg.t_prefill_ref_ms
++            * tp_factor
++            * (eff_tokens / self.cfg.ref_input_tokens as f64)
++            * chunk_factor;
++        self.cfg.prefill_fixed_overhead_ms + compute_ms
++    }
++
++    fn decode_phase_ms(
++        &self,
++        batch_size: usize,
++        mean_context_length: usize,
++        include_dp_sync: bool,
++    ) -> f64 {
++        if batch_size == 0 {
++            return 0.0;
++        }
++        let tp_factor = (f64::from(self.cfg.ref_tp) / f64::from(self.resolved_tp()))
++            .powf(self.cfg.decode_tp_exp);
++        let ep_active = self.cfg.ep_size > 1;
++        let ep_skew = if ep_active { self.cfg.ep_skew } else { 1.0 };
++        let ep_comm = if ep_active {
++            self.cfg.ep_all2all_ms
++        } else {
++            0.0
++        };
++        let extra_reqs = batch_size.saturating_sub(1) as f64;
++        let base_and_slope =
++            (self.cfg.t_decode_b1_ms + self.cfg.decode_slope_ms * extra_reqs * ep_skew) * tp_factor;
++        let ctx_delta = mean_context_length.saturating_sub(self.cfg.decode_ctx_ref_tokens) as f64;
++        let kv_ctx_ms = if ctx_delta > 0.0 && self.cfg.decode_kv_ms_per_1k_tokens > 0.0 {
++            self.cfg.decode_kv_ms_per_1k_tokens
++                * (batch_size as f64)
++                * (ctx_delta / 1000.0)
++                * tp_factor
++        } else {
++            0.0
++        };
++        let cross_node = if self.cfg.target_nodes > 1 {
++            self.cfg.cross_node_decode_ms
++        } else {
++            0.0
++        };
++        let dp_sync = if include_dp_sync && self.cfg.target_dp > 1 {
++            self.cfg.dp_attn_sync_ms
++        } else {
++            0.0
++        };
++        base_and_slope + kv_ctx_ms + cross_node + dp_sync + ep_comm
++    }
++}
++
++impl TimingModel for AnchorTimingModel {
++    fn predict_prefill_ms(
++        &self,
++        batch_size: usize,
++        mean_isl: usize,
++        mean_prefix: usize,
++    ) -> Result<f64> {
++        if batch_size == 0 {
++            return Ok(0.0);
++        }
++        let new_tokens = batch_size.saturating_mul(mean_isl.saturating_sub(mean_prefix));
++        let prefix_tokens = batch_size.saturating_mul(mean_prefix);
++        self.predict_prefill_totals_ms(batch_size, new_tokens, prefix_tokens)
++    }
++
++    fn predict_prefill_totals_ms(
++        &self,
++        batch_size: usize,
++        new_tokens: usize,
++        prefix_tokens: usize,
++    ) -> Result<f64> {
++        if batch_size == 0 || new_tokens == 0 {
++            return Ok(0.0);
++        }
++        let dp_sync = if self.cfg.target_dp > 1 {
++            self.cfg.dp_attn_sync_ms
++        } else {
++            0.0
++        };
++        Ok(self.prefill_phase_ms(new_tokens, prefix_tokens, self.resolved_tp()) + dp_sync)
++    }
++
++    fn predict_decode_ms(
++        &self,
++        batch_size: usize,
++        _active_kv_tokens: usize,
++        mean_context_length: usize,
++        _total_kv_tokens: usize,
++    ) -> Result<f64> {
++        Ok(self.decode_phase_ms(batch_size, mean_context_length, true))
++    }
++
++    fn predict_iteration_ms(&self, ranks: &[RankWork]) -> Result<Option<IterationMs>> {
++        if !self.cfg.dp_prefill_lockstep || ranks.len() <= 1 {
++            return Ok(None);
++        }
++        let mut total_new_tokens: usize = 0;
++        let mut total_prefix_tokens: usize = 0;
++        let mut max_decode_ms: f64 = 0.0;
++        let mut any_work = false;
++        for rank in ranks {
++            if let Some(prefill) = &rank.prefill {
++                if prefill.totals.batch_size > 0 && prefill.totals.new_tokens > 0 {
++                    any_work = true;
++                    total_new_tokens = total_new_tokens.saturating_add(prefill.totals.new_tokens);
++                    total_prefix_tokens =
++                        total_prefix_tokens.saturating_add(prefill.totals.prefix_tokens);
++                }
++            }
++            if let Some(decode) = &rank.decode {
++                if decode.batch_size > 0 {
++                    any_work = true;
++                    let d_ms = self.decode_phase_ms(
++                        decode.batch_size,
++                        decode.mean_context_length,
++                        false,
++                    );
++                    if d_ms > max_decode_ms {
++                        max_decode_ms = d_ms;
++                    }
++                }
++            }
++        }
++        if !any_work {
++            return Ok(None);
++        }
++        let dp_width = ranks.len() as u32;
++        let effective_tp = self.resolved_tp().saturating_mul(dp_width);
++        let prefill_ms = if total_new_tokens > 0 {
++            self.prefill_phase_ms(total_new_tokens, total_prefix_tokens, effective_tp)
++        } else {
++            0.0
++        };
++        Ok(Some(IterationMs::new(
++            prefill_ms + max_decode_ms + self.cfg.dp_attn_sync_ms,
++        )))
++    }
++}
++
+ pub(crate) fn built_in_timing_model(config: &TimingModelConfig) -> Result<Arc<dyn TimingModel>> {
+     match config {
+         TimingModelConfig::Polynomial => Ok(Arc::new(PolynomialTimingModel)),
+@@ -1637,6 +1959,10 @@ pub(crate) fn built_in_timing_model(config: &TimingModelConfig) -> Result<Arc<dy
+             prefill_ms: *prefill_ms,
+             decode_ms: *decode_ms,
+         })),
++        TimingModelConfig::Anchor(cfg) => {
++            cfg.validate()?;
++            Ok(Arc::new(AnchorTimingModel { cfg: cfg.clone() }))
++        }
+         TimingModelConfig::External { provider, .. } => {
+             bail!("timing provider '{provider}' requires EngineFactory::with_timing_model")
+         }
+@@ -3027,4 +3353,75 @@ pub(crate) mod tests {
+             assert!(ValidatedTimingPhase::from_operations(vec![invalid]).is_err());
+         }
+     }
++    #[test]
++    fn anchor_timing_model_scales_dynamic_decode_prefill_and_lockstep_dp() {
++        let cfg = AnchorTimingConfig {
++            ref_tp: 4,
++            ref_input_tokens: 8192,
++            ref_chunk_size: 8192,
++            t_prefill_ref_ms: 554.3,
++            t_decode_b1_ms: 16.023,
++            decode_slope_ms: 0.795,
++            target_tp: Some(8),
++            target_dp: 1,
++            target_chunk_size: Some(8192),
++            target_nodes: 1,
++            prefill_tp_exp: 0.50,
++            decode_tp_exp: 0.35,
++            chunk_overhead_coeff: 0.08,
++            prefill_fixed_overhead_ms: 0.0,
++            prefill_prefix_weight: 0.0,
++            decode_ctx_ref_tokens: 4096,
++            decode_kv_ms_per_1k_tokens: 0.0,
++            cross_node_decode_ms: 0.0,
++            dp_attn_sync_ms: 0.0,
++            dp_prefill_lockstep: false,
++            ep_size: 1,
++            ep_all2all_ms: 0.0,
++            ep_skew: 1.0,
++        };
++        let json = serde_json::to_string(&TimingModelConfig::Anchor(cfg.clone())).unwrap();
++        let roundtrip: TimingModelConfig = serde_json::from_str(&json).unwrap();
++        assert_eq!(roundtrip, TimingModelConfig::Anchor(cfg.clone()));
++
++        let model = built_in_timing_model(&TimingModelConfig::Anchor(cfg.clone())).unwrap();
++        // Full-step TP8 decode scaling at B=16: (16.023 + 15*0.795) * (4/8)^0.35 = 21.93 ms
++        let d16 = model.predict_decode_ms(16, 16 * 4096, 4096, 1_000_000).unwrap();
++        assert!((d16 - 21.930).abs() < 0.05, "expected ~21.93ms, got {d16}");
++        // Dynamic B=1 decode must drop to ~12.57 ms (unlike FixedTimingModel)
++        let d1 = model.predict_decode_ms(1, 4096, 4096, 1_000_000).unwrap();
++        assert!((d1 - 12.571).abs() < 0.05, "expected ~12.57ms, got {d1}");
++        // Prefill scales strictly with exact new_tokens (packed 8K = 2x 4K)
++        let p4 = model.predict_prefill_totals_ms(1, 4096, 0).unwrap();
++        let p8 = model.predict_prefill_totals_ms(2, 8192, 0).unwrap();
++        assert!((p8 - 2.0 * p4).abs() < 1e-6);
++
++        // Lockstep TP4/DP2 group pass sums tokens across both DP ranks at effective TP=8 + dp_attn_sync_ms
++        let mut dp_cfg = cfg;
++        dp_cfg.target_tp = Some(4);
++        dp_cfg.target_dp = 2;
++        dp_cfg.dp_attn_sync_ms = 2.4;
++        dp_cfg.dp_prefill_lockstep = true;
++        let dp_model = built_in_timing_model(&TimingModelConfig::Anchor(dp_cfg)).unwrap();
++        let r0 = RankWork {
++            dp_rank: 0,
++            prefill: Some(PrefillWork::new(
++                PrefillTotals { batch_size: 1, new_tokens: 8192, prefix_tokens: 0 },
++                vec![(8192, 0, 8192)],
++            )),
++            decode: None,
++        };
++        let r1 = RankWork {
++            dp_rank: 1,
++            prefill: Some(PrefillWork::new(
++                PrefillTotals { batch_size: 1, new_tokens: 8192, prefix_tokens: 0 },
++                vec![(8192, 0, 8192)],
++            )),
++            decode: None,
++        };
++        let iter = dp_model.predict_iteration_ms(&[r0, r1]).unwrap().unwrap();
++        let expected = 554.3 * (0.5_f64).powf(0.5) * 2.0 + 2.4;
++        assert!((iter.total_ms - expected).abs() < 1e-4, "got {}, expected {expected}", iter.total_ms);
++    }
+ }
++
+diff --git a/crates/core/src/python.rs b/crates/core/src/python.rs
+index 69221d6a..0ba4f1a4 100644
+--- a/crates/core/src/python.rs
++++ b/crates/core/src/python.rs
+@@ -3095,11 +3095,13 @@ fn timing_provenance(timing: &TimingModelConfig) -> serde_json::Value {
+                 ),
+             })
+         }
+-        TimingModelConfig::Fixed { .. } | TimingModelConfig::Polynomial => {
+-            let estimator = if matches!(timing, TimingModelConfig::Fixed { .. }) {
+-                "fixed"
+-            } else {
+-                "polynomial"
++        TimingModelConfig::Fixed { .. }
++        | TimingModelConfig::Polynomial
++        | TimingModelConfig::Anchor(_) => {
++            let estimator = match timing {
++                TimingModelConfig::Fixed { .. } => "fixed",
++                TimingModelConfig::Anchor(_) => "anchor",
++                _ => "polynomial",
+             };
+             serde_json::json!({
+                 "estimator": estimator,
+diff --git a/crates/core/src/replay/spec.rs b/crates/core/src/replay/spec.rs
+index d4ecb05a..26e14270 100644
+--- a/crates/core/src/replay/spec.rs
++++ b/crates/core/src/replay/spec.rs
+@@ -226,8 +226,11 @@ impl EncoderSpec {
+                 self.transfer_bandwidth_gb_s
+             )));
+         }
+-        if let Some(TimingModelConfig::Fixed { .. } | TimingModelConfig::Polynomial) =
+-            &self.timing_model
++        if let Some(
++            TimingModelConfig::Fixed { .. }
++            | TimingModelConfig::Polynomial
++            | TimingModelConfig::Anchor(_),
++        ) = &self.timing_model
+         {
+             return Err(ReplayError::InvalidSpec(
+                 "encoder timing_model must price vision batches; fixed and polynomial models do not"
+diff --git a/python/aisim/src/aisim/compiler.py b/python/aisim/src/aisim/compiler.py
+index 7482ed60..3bd2df39 100644
+--- a/python/aisim/src/aisim/compiler.py
++++ b/python/aisim/src/aisim/compiler.py
+@@ -1340,6 +1340,46 @@ def _worker_engine_args(
+         }
+     elif worker.timing.type == "polynomial":
+         payload["timing_model"] = {"type": "polynomial"}
++    elif worker.timing.type == "anchor":
++        t = worker.timing
++        anchor_payload: dict[str, Any] = {
++            "type": "anchor",
++            "ref_tp": t.ref_tp if t.ref_tp is not None else parallel.tensor,
++            "ref_input_tokens": t.ref_input_tokens,
++            "t_prefill_ref_ms": t.t_prefill_ref_ms,
++            "t_decode_b1_ms": t.t_decode_b1_ms,
++            "target_tp": t.target_tp if t.target_tp is not None else parallel.tensor,
++            "target_dp": t.target_dp if t.target_dp is not None else parallel.attention_data,
++        }
++        chunk_target = t.target_chunk_size
++        if chunk_target is None:
++            chunk_target = worker.scheduler.chunked_prefill_size or worker.scheduler.max_batched_tokens
++        if chunk_target is not None:
++            anchor_payload["target_chunk_size"] = chunk_target
++        ep_target = t.ep_size if t.ep_size is not None else parallel.moe_expert
++        if ep_target is not None:
++            anchor_payload["ep_size"] = ep_target
++        for fname in (
++            "ref_chunk_size",
++            "decode_slope_ms",
++            "target_nodes",
++            "prefill_tp_exp",
++            "decode_tp_exp",
++            "chunk_overhead_coeff",
++            "prefill_fixed_overhead_ms",
++            "prefill_prefix_weight",
++            "decode_ctx_ref_tokens",
++            "decode_kv_ms_per_1k_tokens",
++            "cross_node_decode_ms",
++            "dp_attn_sync_ms",
++            "dp_prefill_lockstep",
++            "ep_all2all_ms",
++            "ep_skew",
++        ):
++            val = getattr(t, fname)
++            if val is not None:
++                anchor_payload[fname] = val
++        payload["timing_model"] = anchor_payload
+     if worker.timing.type != "default":
+         if capacity.type == "default" and cache.state_cache is None:
+             payload = materialize_aic_num_gpu_blocks(payload)
+diff --git a/python/aisim/src/aisim/config/engine.py b/python/aisim/src/aisim/config/engine.py
+index aaa97f0e..4a3e35f4 100644
+--- a/python/aisim/src/aisim/config/engine.py
++++ b/python/aisim/src/aisim/config/engine.py
+@@ -697,7 +697,7 @@ class TimingConfig(StrictModel):
+     kvcache_quant_mode: str | None = None
+     comm_quant_mode: str | None = None
+     attention_backend: str | None = None
+-    type: Literal["default", "fixed", "polynomial"] = "default"
++    type: Literal["default", "fixed", "polynomial", "anchor"] = "default"
+     forward_model: Literal["op_level", "fpm"] = Field(default="op_level", exclude=True)
+     fpm_parquet_path: str | None = None
+     estimation_mode: ReplayEstimationMode | None = None
+@@ -732,6 +732,30 @@ def _preserve_legacy_estimator_selection(cls, value):
+ 
+     prefill_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+     decode_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
++    # Lightweight single-node anchor timing parameters (type == "anchor").
++    ref_tp: PositiveInt | None = None
++    ref_input_tokens: PositiveInt | None = None
++    ref_chunk_size: PositiveInt | None = None
++    t_prefill_ref_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
++    t_decode_b1_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
++    decode_slope_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
++    target_tp: PositiveInt | None = None
++    target_dp: PositiveInt | None = None
++    target_chunk_size: PositiveInt | None = None
++    target_nodes: PositiveInt | None = None
++    prefill_tp_exp: float | None = Field(default=None, allow_inf_nan=False)
++    decode_tp_exp: float | None = Field(default=None, allow_inf_nan=False)
++    chunk_overhead_coeff: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
++    prefill_fixed_overhead_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
++    prefill_prefix_weight: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
++    decode_ctx_ref_tokens: PositiveInt | None = None
++    decode_kv_ms_per_1k_tokens: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
++    cross_node_decode_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
++    dp_attn_sync_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
++    dp_prefill_lockstep: bool | None = None
++    ep_size: PositiveInt | None = None
++    ep_all2all_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
++    ep_skew: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
+ 
+     @model_validator(mode="after")
+     def _validate_timing(self) -> TimingConfig:
+@@ -752,11 +776,42 @@ def _validate_timing(self) -> TimingConfig:
+         elif self.estimation_mode == "op_level":
+             self.forward_model = "op_level"
+ 
++        anchor_fields = (
++            "ref_tp",
++            "ref_input_tokens",
++            "ref_chunk_size",
++            "t_prefill_ref_ms",
++            "t_decode_b1_ms",
++            "decode_slope_ms",
++            "target_tp",
++            "target_dp",
++            "target_chunk_size",
++            "target_nodes",
++            "prefill_tp_exp",
++            "decode_tp_exp",
++            "chunk_overhead_coeff",
++            "prefill_fixed_overhead_ms",
++            "prefill_prefix_weight",
++            "decode_ctx_ref_tokens",
++            "decode_kv_ms_per_1k_tokens",
++            "cross_node_decode_ms",
++            "dp_attn_sync_ms",
++            "dp_prefill_lockstep",
++            "ep_size",
++            "ep_all2all_ms",
++            "ep_skew",
++        )
+         if self.type == "fixed":
+             if self.prefill_ms is None or self.decode_ms is None:
+                 raise ValueError("fixed timing requires prefill_ms and decode_ms")
+         elif self.prefill_ms is not None or self.decode_ms is not None:
+             raise ValueError(f"{self.type} timing rejects fixed timing values")
++        if self.type == "anchor":
++            for req in ("ref_input_tokens", "t_prefill_ref_ms", "t_decode_b1_ms"):
++                if getattr(self, req) is None:
++                    raise ValueError(f"anchor timing requires {req}")
++        elif any(getattr(self, f) is not None for f in anchor_fields):
++            raise ValueError(f"{self.type} timing rejects anchor timing values")
+         if self.type != "default" and self.forward_model != "op_level":
+             raise ValueError(
+                 f"{self.type} timing rejects forward_model={self.forward_model!r}; "
+diff --git a/python/aisim/src/aisim/recommend.py b/python/aisim/src/aisim/recommend.py
+index cade8987..144fe76d 100644
+--- a/python/aisim/src/aisim/recommend.py
++++ b/python/aisim/src/aisim/recommend.py
+@@ -590,6 +590,10 @@ def _role_search_space(
+             }
+         elif timing_type == "polynomial":
+             result[f"{legacy_role}_timing_model"] = {"type": "polynomial"}
++        elif timing_type == "anchor":
++            anchor_dict = {k: v for k, v in timing.items() if v is not None}
++            anchor_dict["type"] = "anchor"
++            result[f"{legacy_role}_timing_model"] = anchor_dict
+         else:
+             result[f"{legacy_role}_timing_model"] = None
+         if timing.get("estimation_mode") is not None:
+diff --git a/python/aisim/src/aisim/sweeper/deploy.py b/python/aisim/src/aisim/sweeper/deploy.py
+index 5cc98bc0..97f05791 100644
+--- a/python/aisim/src/aisim/sweeper/deploy.py
++++ b/python/aisim/src/aisim/sweeper/deploy.py
+@@ -171,7 +171,15 @@ def _engine_args_payload(
+         payload["num_gpu_blocks"] = int(sample[f"{role}_num_gpu_blocks"])
+         payload.pop(memory_fraction_field, None)
+     if sample.get(f"{role}_timing_model") is not None:
+-        payload["timing_model"] = dict(sample[f"{role}_timing_model"])
++        tm = dict(sample[f"{role}_timing_model"])
++        if tm.get("type") == "anchor":
++            tm.setdefault("target_tp", tp)
++            tm.setdefault("target_dp", attention_dp)
++            if "target_chunk_size" not in tm and payload.get("max_num_batched_tokens"):
++                tm["target_chunk_size"] = int(payload["max_num_batched_tokens"])
++            if "ep_size" not in tm and sample.get(f"{role}_moe_ep_size"):
++                tm["ep_size"] = int(sample[f"{role}_moe_ep_size"])
++        payload["timing_model"] = tm
+         if sample.get(f"{role}_num_gpu_blocks") is None:
+             payload = materialize_aic_num_gpu_blocks(payload)
+         for name in (

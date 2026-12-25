@@ -1,0 +1,519 @@
+From 3b3c64ebabd28cc158b50e5394c6388372e3d4ba Mon Sep 17 00:00:00 2001
+From: xuhuan51 <183970373+xuhuan51@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 08:05:10 +0000
+Subject: [PATCH] feat(handoff): add fixed_overhead_ms and write_amplification
+ to KV transfer timing
+
+---
+ crates/core/src/engine/common/protocols.rs    |  4 ++
+ crates/core/src/engine/common/utils.rs        |  2 +
+ crates/core/src/engine/config.rs              | 69 +++++++++++++++++++
+ crates/core/src/engine/handoff.rs             | 66 ++++++++++++++++--
+ crates/core/src/engine/scheduler/rank.rs      |  2 +
+ .../src/engine/scheduler/sglang/config.rs     |  4 ++
+ .../core/src/engine/scheduler/sglang/core.rs  |  2 +
+ crates/core/src/engine/scheduler/vllm/core.rs | 30 ++++----
+ crates/core/src/replay/handoff.rs             | 40 +++++++++++
+ python/aisim/src/aisim/compiler.py            |  8 +++
+ python/aisim/src/aisim/config/engine.py       |  2 +
+ python/aisim/src/aisim/runner.py              | 10 ++-
+ 12 files changed, 220 insertions(+), 19 deletions(-)
+
+diff --git a/crates/core/src/engine/common/protocols.rs b/crates/core/src/engine/common/protocols.rs
+index 68a37d5..12bf50f 100644
+--- a/crates/core/src/engine/common/protocols.rs
++++ b/crates/core/src/engine/common/protocols.rs
+@@ -269,6 +269,10 @@ pub(crate) struct MockEngineArgs {
+     pub kv_transfer_bandwidth: Option<f64>,
+     #[builder(default = "KvTransferTimingMode::FullPrompt")]
+     pub kv_transfer_timing_mode: KvTransferTimingMode,
++    #[builder(default = "0.0")]
++    pub kv_transfer_fixed_overhead_ms: f64,
++    #[builder(default = "1.0")]
++    pub kv_transfer_write_amplification: f64,
+     #[builder(default = "PreemptionMode::Lifo")]
+     pub preemption_mode: PreemptionMode,
+     #[builder(default = "None")]
+diff --git a/crates/core/src/engine/common/utils.rs b/crates/core/src/engine/common/utils.rs
+index af904af..85bbeb0 100644
+--- a/crates/core/src/engine/common/utils.rs
++++ b/crates/core/src/engine/common/utils.rs
+@@ -24,6 +24,8 @@ pub fn prefill_handoff_transfer_timing(
+         state_bytes,
+         bandwidth_gb_s: kv_transfer_bandwidth,
+         pipeline_fill_ms: 0.0,
++        fixed_overhead_ms: 0.0,
++        write_amplification: 1.0,
+     }
+ }
+ 
+diff --git a/crates/core/src/engine/config.rs b/crates/core/src/engine/config.rs
+index 39839a5..e561df9 100644
+--- a/crates/core/src/engine/config.rs
++++ b/crates/core/src/engine/config.rs
+@@ -1483,6 +1483,15 @@ pub struct EngineConfig {
+     pub kv_transfer_bandwidth: Option<f64>,
+     /// Prompt footprint used to model disaggregated transfer time.
+     pub kv_transfer_timing_mode: TransferTimingMode,
++    /// Fixed per-request KV transfer overhead in milliseconds (alpha * num_ops).
++    #[serde(default, skip_serializing_if = "is_zero_f64")]
++    pub kv_transfer_fixed_overhead_ms: f64,
++    /// Payload amplification multiplier applied to KV token bytes on transfer.
++    #[serde(
++        default = "default_kv_transfer_write_amplification",
++        skip_serializing_if = "is_one_f64"
++    )]
++    pub kv_transfer_write_amplification: f64,
+     /// Serializable timing-provider descriptor.
+     pub timing_model: TimingModelConfig,
+     /// SGLang-only scheduler controls.
+@@ -1595,6 +1604,10 @@ struct EngineConfigWire {
+     #[serde(default)]
+     kv_transfer_timing_mode: TransferTimingMode,
+     #[serde(default)]
++    kv_transfer_fixed_overhead_ms: f64,
++    #[serde(default = "default_kv_transfer_write_amplification")]
++    kv_transfer_write_amplification: f64,
++    #[serde(default)]
+     timing_model: TimingModelConfig,
+     #[serde(default)]
+     sglang: SglangConfig,
+@@ -1666,6 +1679,8 @@ impl<'de> Deserialize<'de> for EngineConfig {
+             prefix_match_unit: wire.prefix_match_unit,
+             kv_transfer_bandwidth: wire.kv_transfer_bandwidth,
+             kv_transfer_timing_mode: wire.kv_transfer_timing_mode,
++            kv_transfer_fixed_overhead_ms: wire.kv_transfer_fixed_overhead_ms,
++            kv_transfer_write_amplification: wire.kv_transfer_write_amplification,
+             timing_model: wire.timing_model,
+             sglang: wire.sglang,
+             trtllm: wire.trtllm,
+@@ -1721,6 +1736,8 @@ impl Default for EngineConfig {
+             prefix_match_unit: None,
+             kv_transfer_bandwidth: None,
+             kv_transfer_timing_mode: TransferTimingMode::FullPrompt,
++            kv_transfer_fixed_overhead_ms: 0.0,
++            kv_transfer_write_amplification: 1.0,
+             timing_model: TimingModelConfig::Polynomial,
+             sglang: SglangConfig::default(),
+             trtllm: TrtllmConfig::default(),
+@@ -2170,6 +2187,16 @@ impl EngineConfig {
+ 
+     /// Validate rank configuration without constructing a scheduler or timing provider.
+     pub fn validate(&self) -> Result<()> {
++        ensure!(
++            self.kv_transfer_fixed_overhead_ms.is_finite()
++                && self.kv_transfer_fixed_overhead_ms >= 0.0,
++            "kv_transfer_fixed_overhead_ms must be finite and >= 0"
++        );
++        ensure!(
++            self.kv_transfer_write_amplification.is_finite()
++                && self.kv_transfer_write_amplification > 0.0,
++            "kv_transfer_write_amplification must be finite and > 0"
++        );
+         self.validate_state_cache()?;
+         if let Some(mamba) = &self.sglang.mamba_cache {
+             mamba.validate(self)?;
+@@ -2643,6 +2670,18 @@ impl EngineConfig {
+     }
+ }
+ 
++fn is_zero_f64(value: &f64) -> bool {
++    *value == 0.0
++}
++
++fn is_one_f64(value: &f64) -> bool {
++    *value == 1.0
++}
++
++fn default_kv_transfer_write_amplification() -> f64 {
++    1.0
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -5564,4 +5603,34 @@ mod tests {
+                 .contains("pipeline_fill_passes must be at most 1024")
+         );
+     }
++
++    #[test]
++    fn kv_transfer_fixed_overhead_and_write_amplification_round_trip_and_validate() {
++        let default_cfg = EngineConfig::default();
++        let default_json = serde_json::to_value(&default_cfg).unwrap();
++        assert!(default_json.get("kv_transfer_fixed_overhead_ms").is_none());
++        assert!(
++            default_json
++                .get("kv_transfer_write_amplification")
++                .is_none()
++        );
++
++        let mut custom = EngineConfig::default();
++        custom.kv_transfer_fixed_overhead_ms = 6.5;
++        custom.kv_transfer_write_amplification = 4.0;
++        let json = serde_json::to_value(&custom).unwrap();
++        assert_eq!(json["kv_transfer_fixed_overhead_ms"], 6.5);
++        assert_eq!(json["kv_transfer_write_amplification"], 4.0);
++        let decoded: EngineConfig = serde_json::from_value(json).unwrap();
++        assert_eq!(decoded.kv_transfer_fixed_overhead_ms, 6.5);
++        assert_eq!(decoded.kv_transfer_write_amplification, 4.0);
++
++        let mut bad_overhead = EngineConfig::default();
++        bad_overhead.kv_transfer_fixed_overhead_ms = -1.0;
++        assert!(bad_overhead.validate().is_err());
++
++        let mut bad_amp = EngineConfig::default();
++        bad_amp.kv_transfer_write_amplification = 0.0;
++        assert!(bad_amp.validate().is_err());
++    }
+ }
+diff --git a/crates/core/src/engine/handoff.rs b/crates/core/src/engine/handoff.rs
+index 771bfd0..ad0d6db 100644
+--- a/crates/core/src/engine/handoff.rs
++++ b/crates/core/src/engine/handoff.rs
+@@ -87,6 +87,19 @@ pub struct HandoffTransferTiming {
+     /// The transfer becomes ready that much later; it is not part of `delay_ms`.
+     #[serde(default)]
+     pub pipeline_fill_ms: f64,
++    /// Fixed per-request transfer overhead in milliseconds (e.g. SDK call/handshake
++    /// latency alpha * num_ops). Defaults to zero.
++    #[serde(default)]
++    pub fixed_overhead_ms: f64,
++    /// Payload amplification multiplier applied to KV token bytes when source/destination
++    /// layouts require redundant writes (e.g. split-TP fan-out). Defaults to 1.0 and does
++    /// not scale `state_bytes`.
++    #[serde(default = "default_write_amplification")]
++    pub write_amplification: f64,
++}
++
++fn default_write_amplification() -> f64 {
++    1.0
+ }
+ 
+ impl HandoffTransferTiming {
+@@ -106,14 +119,18 @@ impl HandoffTransferTiming {
+         else {
+             return None;
+         };
+-        if bandwidth_gb_s <= 0.0 {
++        if bandwidth_gb_s <= 0.0
++            || !self.fixed_overhead_ms.is_finite()
++            || self.fixed_overhead_ms < 0.0
++            || !self.write_amplification.is_finite()
++            || self.write_amplification <= 0.0
++        {
+             return None;
+         }
+ 
+-        Some(transfer_delay_ms(
+-            tokens as f64 * bytes_per_token as f64 + self.state_bytes as f64,
+-            bandwidth_gb_s,
+-        ))
++        let payload_bytes = tokens as f64 * bytes_per_token as f64 * self.write_amplification
++            + self.state_bytes as f64;
++        Some(self.fixed_overhead_ms + transfer_delay_ms(payload_bytes, bandwidth_gb_s))
+     }
+ 
+     /// Calculate delay using the full prompt irrespective of `mode`.
+@@ -154,6 +171,8 @@ pub fn prefill_handoff_delay_ms(
+         state_bytes: 0,
+         bandwidth_gb_s,
+         pipeline_fill_ms: 0.0,
++        fixed_overhead_ms: 0.0,
++        write_amplification: 1.0,
+     }
+     .full_prompt_delay_ms()
+ }
+@@ -178,6 +197,8 @@ mod tests {
+             state_bytes: 0,
+             bandwidth_gb_s: Some(1.0),
+             pipeline_fill_ms: 0.0,
++            fixed_overhead_ms: 0.0,
++            write_amplification: 1.0,
+         };
+ 
+         assert_eq!(timing.delay_ms(20), Some(0.02));
+@@ -198,6 +219,8 @@ mod tests {
+             state_bytes: 50_000,
+             bandwidth_gb_s: Some(1.0),
+             pipeline_fill_ms: 0.0,
++            fixed_overhead_ms: 0.0,
++            write_amplification: 1.0,
+         };
+         let close = |value: Option<f64>, expected: f64| (value.unwrap() - expected).abs() < 1e-12;
+         assert!(close(timing.delay_ms(0), 0.05));
+@@ -214,6 +237,8 @@ mod tests {
+             state_bytes: 0,
+             bandwidth_gb_s: Some(1.0),
+             pipeline_fill_ms: 0.0,
++            fixed_overhead_ms: 0.0,
++            write_amplification: 1.0,
+         };
+         assert_eq!(timing.delay_ms(0), None);
+ 
+@@ -241,4 +266,35 @@ mod tests {
+             None
+         );
+     }
++
++    #[test]
++    fn fixed_overhead_and_write_amplification_apply_to_kv_payload_only() {
++        let timing = HandoffTransferTiming {
++            mode: TransferTimingMode::DestinationMissing,
++            full_prompt_tokens: 100,
++            kv_bytes_per_token: Some(1_000),
++            state_bytes: 50_000,
++            bandwidth_gb_s: Some(1.0),
++            pipeline_fill_ms: 0.0,
++            fixed_overhead_ms: 2.5,
++            write_amplification: 4.0,
++        };
++        let close = |value: Option<f64>, expected: f64| (value.unwrap() - expected).abs() < 1e-12;
++        // 20 tokens * 1000B * 4.0 = 80_000B (+ 50_000B state) = 130_000B @ 1 GB/s = 0.13 ms + 2.5 ms
++        assert!(close(timing.delay_ms(20), 2.63));
++        // 100 tokens * 1000B * 4.0 = 400_000B (+ 50_000B state) = 450_000B @ 1 GB/s = 0.45 ms + 2.5 ms
++        assert!(close(timing.full_prompt_delay_ms(), 2.95));
++
++        let bad_overhead = HandoffTransferTiming {
++            fixed_overhead_ms: -0.5,
++            ..timing
++        };
++        assert_eq!(bad_overhead.delay_ms(20), None);
++
++        let bad_amp = HandoffTransferTiming {
++            write_amplification: 0.0,
++            ..timing
++        };
++        assert_eq!(bad_amp.delay_ms(20), None);
++    }
+ }
+diff --git a/crates/core/src/engine/scheduler/rank.rs b/crates/core/src/engine/scheduler/rank.rs
+index fb6835f..b38b278 100644
+--- a/crates/core/src/engine/scheduler/rank.rs
++++ b/crates/core/src/engine/scheduler/rank.rs
+@@ -988,6 +988,8 @@ fn core_args(config: &EngineConfig, timing: Arc<dyn TimingModel>) -> MockEngineA
+             TransferTimingMode::FullPrompt => KvTransferTimingMode::FullPrompt,
+             TransferTimingMode::DestinationMissing => KvTransferTimingMode::DestinationMissing,
+         },
++        kv_transfer_fixed_overhead_ms: config.kv_transfer_fixed_overhead_ms,
++        kv_transfer_write_amplification: config.kv_transfer_write_amplification,
+         preemption_mode: match config.preemption_mode {
+             PreemptionMode::Lifo => CorePreemptionMode::Lifo,
+             PreemptionMode::Fifo => CorePreemptionMode::Fifo,
+diff --git a/crates/core/src/engine/scheduler/sglang/config.rs b/crates/core/src/engine/scheduler/sglang/config.rs
+index b74ae36..f0ad2cd 100644
+--- a/crates/core/src/engine/scheduler/sglang/config.rs
++++ b/crates/core/src/engine/scheduler/sglang/config.rs
+@@ -59,6 +59,8 @@ pub(super) struct SglangConfig {
+     pub(super) kv_transfer_bytes_per_token: Option<usize>,
+     pub(super) kv_transfer_bandwidth: Option<f64>,
+     pub(super) kv_transfer_timing_mode: KvTransferTimingMode,
++    pub(super) kv_transfer_fixed_overhead_ms: f64,
++    pub(super) kv_transfer_write_amplification: f64,
+     pub(super) speculative_max_tokens: Option<usize>,
+     /// Vision embedding cache capacity in bytes.
+     pub(super) vlm_cache_bytes: u64,
+@@ -174,6 +176,8 @@ impl SglangConfig {
+             kv_transfer_bytes_per_token: args.kv_transfer_bytes_per_token,
+             kv_transfer_bandwidth: args.kv_transfer_bandwidth,
+             kv_transfer_timing_mode: args.kv_transfer_timing_mode,
++            kv_transfer_fixed_overhead_ms: args.kv_transfer_fixed_overhead_ms,
++            kv_transfer_write_amplification: args.kv_transfer_write_amplification,
+             speculative_max_tokens: args.aic_nextn.map(|nextn| nextn + 1),
+             vlm_cache_bytes: sglang
+                 .and_then(|s| s.vlm_cache_bytes)
+diff --git a/crates/core/src/engine/scheduler/sglang/core.rs b/crates/core/src/engine/scheduler/sglang/core.rs
+index 409a176..23717eb 100644
+--- a/crates/core/src/engine/scheduler/sglang/core.rs
++++ b/crates/core/src/engine/scheduler/sglang/core.rs
+@@ -851,6 +851,8 @@ impl SglangCore {
+             self.config.kv_transfer_timing_mode,
+         );
+         transfer_timing.pipeline_fill_ms = pipeline_fill_ms;
++        transfer_timing.fixed_overhead_ms = self.config.kv_transfer_fixed_overhead_ms;
++        transfer_timing.write_amplification = self.config.kv_transfer_write_amplification;
+         let payload = HeldSglangPrefill { request };
+         let released = match self.source_holds.complete_source(uuid, payload) {
+             SourceCompletion::Release(payload) => {
+diff --git a/crates/core/src/engine/scheduler/vllm/core.rs b/crates/core/src/engine/scheduler/vllm/core.rs
+index ad7cba6..c63c4d8 100644
+--- a/crates/core/src/engine/scheduler/vllm/core.rs
++++ b/crates/core/src/engine/scheduler/vllm/core.rs
+@@ -2362,24 +2362,28 @@ impl VllmCore {
+ 
+     fn complete_source(&mut self, uuid: Uuid) {
+         let transfer_timing = self.state.requests.get(&uuid).map(|request| {
+-            if let Some(rules) = self.kv_manager.grouped_transfer() {
++            let mut timing = if let Some(rules) = self.kv_manager.grouped_transfer() {
+                 // The submission truncated the prompt to the transferred
+                 // tokens. The timing counts their full-attention blocks.
+-                return rules.handoff_transfer_timing(
++                rules.handoff_transfer_timing(
+                     request.sequence.num_input_tokens(),
+                     self.args.kv_transfer_bandwidth,
+                     self.args.kv_transfer_timing_mode,
+-                );
+-            }
+-            prefill_handoff_transfer_timing(
+-                request.sequence.num_input_tokens(),
+-                self.args.kv_transfer_bandwidth,
+-                self.args.kv_transfer_bytes_per_token,
+-                self.args
+-                    .state_cache
+-                    .map_or(0, |state| state.bytes_per_request),
+-                self.args.kv_transfer_timing_mode,
+-            )
++                )
++            } else {
++                prefill_handoff_transfer_timing(
++                    request.sequence.num_input_tokens(),
++                    self.args.kv_transfer_bandwidth,
++                    self.args.kv_transfer_bytes_per_token,
++                    self.args
++                        .state_cache
++                        .map_or(0, |state| state.bytes_per_request),
++                    self.args.kv_transfer_timing_mode,
++                )
++            };
++            timing.fixed_overhead_ms = self.args.kv_transfer_fixed_overhead_ms;
++            timing.write_amplification = self.args.kv_transfer_write_amplification;
++            timing
+         });
+         let mut request = self
+             .state
+diff --git a/crates/core/src/replay/handoff.rs b/crates/core/src/replay/handoff.rs
+index eec4919..32d470f 100644
+--- a/crates/core/src/replay/handoff.rs
++++ b/crates/core/src/replay/handoff.rs
+@@ -603,6 +603,14 @@ pub fn validate_transfer_timing(transfer_timing: HandoffTransferTiming) -> Resul
+     if !fill_ms.is_finite() || fill_ms < 0.0 {
+         bail!("invalid handoff pipeline fill {fill_ms}");
+     }
++    let fixed_overhead_ms = transfer_timing.fixed_overhead_ms;
++    if !fixed_overhead_ms.is_finite() || fixed_overhead_ms < 0.0 {
++        bail!("invalid handoff transfer fixed_overhead_ms {fixed_overhead_ms}");
++    }
++    let write_amplification = transfer_timing.write_amplification;
++    if !write_amplification.is_finite() || write_amplification <= 0.0 {
++        bail!("invalid handoff transfer write_amplification {write_amplification}");
++    }
+     validate_transfer_delay_ms(transfer_timing.full_prompt_delay_ms())
+ }
+ 
+@@ -696,6 +704,8 @@ mod tests {
+             state_bytes: 0,
+             bandwidth_gb_s: None,
+             pipeline_fill_ms: 0.0,
++            fixed_overhead_ms: 0.0,
++            write_amplification: 1.0,
+         };
+         assert_eq!(start_transfer_delay(missing, 7.5, 3), 7.5);
+ 
+@@ -747,7 +757,37 @@ mod tests {
+             state_bytes: 0,
+             bandwidth_gb_s: Some(-1.0),
+             pipeline_fill_ms: 0.0,
++            fixed_overhead_ms: 0.0,
++            write_amplification: 1.0,
+         };
+         assert!(validate_transfer_timing(timing).is_err());
+     }
++
++    #[test]
++    fn invalid_fixed_overhead_or_write_amplification_is_rejected() {
++        let base = HandoffTransferTiming {
++            mode: TransferTimingMode::FullPrompt,
++            full_prompt_tokens: 10,
++            kv_bytes_per_token: Some(1024),
++            state_bytes: 0,
++            bandwidth_gb_s: Some(1.0),
++            pipeline_fill_ms: 0.0,
++            fixed_overhead_ms: 0.0,
++            write_amplification: 1.0,
++        };
++        for bad_overhead in [-1.0, f64::NAN, f64::INFINITY] {
++            let timing = HandoffTransferTiming {
++                fixed_overhead_ms: bad_overhead,
++                ..base
++            };
++            assert!(validate_transfer_timing(timing).is_err());
++        }
++        for bad_amp in [0.0, -2.0, f64::NAN, f64::INFINITY] {
++            let timing = HandoffTransferTiming {
++                write_amplification: bad_amp,
++                ..base
++            };
++            assert!(validate_transfer_timing(timing).is_err());
++        }
++    }
+ }
+diff --git a/python/aisim/src/aisim/compiler.py b/python/aisim/src/aisim/compiler.py
+index 0c38c6c..7482ed6 100644
+--- a/python/aisim/src/aisim/compiler.py
++++ b/python/aisim/src/aisim/compiler.py
+@@ -925,6 +925,10 @@ def _roles_with_afd_deployment(engine, *, workload):
+                 )
+                 if engine.kv_transfer.bandwidth_gb_per_second is not None:
+                     raw["kv_transfer_bandwidth"] = engine.kv_transfer.bandwidth_gb_per_second
++                if engine.kv_transfer.fixed_overhead_ms > 0.0:
++                    raw["kv_transfer_fixed_overhead_ms"] = engine.kv_transfer.fixed_overhead_ms
++                if engine.kv_transfer.write_amplification != 1.0:
++                    raw["kv_transfer_write_amplification"] = engine.kv_transfer.write_amplification
+         else:
+             if isinstance(worker, HostWorkerPredictionConfig):
+                 unsupported = [name for name in ("vision", "host_profile") if getattr(worker, name) is not None]
+@@ -1484,6 +1488,10 @@ def _worker_engine_args(
+         if transfer.bandwidth_gb_per_second is not None:
+             payload["kv_transfer_bandwidth"] = transfer.bandwidth_gb_per_second
+         payload["kv_transfer_timing_mode"] = transfer.timing_mode
++        if transfer.fixed_overhead_ms > 0.0:
++            payload["kv_transfer_fixed_overhead_ms"] = transfer.fixed_overhead_ms
++        if transfer.write_amplification != 1.0:
++            payload["kv_transfer_write_amplification"] = transfer.write_amplification
+     if backend == "sglang" and isinstance(worker, HostWorkerPredictionConfig):
+         payload.update(
+             sglang_host_engine_args(
+diff --git a/python/aisim/src/aisim/config/engine.py b/python/aisim/src/aisim/config/engine.py
+index f1307b4..aaa97f0 100644
+--- a/python/aisim/src/aisim/config/engine.py
++++ b/python/aisim/src/aisim/config/engine.py
+@@ -1120,6 +1120,8 @@ class KvTransferConfig(StrictModel):
+     bytes_per_token: KvBytesPerToken = "auto"
+     bandwidth_gb_per_second: PositiveFloat | None = None
+     timing_mode: Literal["full_prompt", "destination_missing"] = "destination_missing"
++    fixed_overhead_ms: NonNegativeFloat = 0.0
++    write_amplification: PositiveFloat = 1.0
+ 
+ 
+ class TokenizationConfig(StrictModel):
+diff --git a/python/aisim/src/aisim/runner.py b/python/aisim/src/aisim/runner.py
+index caddce2..eff91b4 100644
+--- a/python/aisim/src/aisim/runner.py
++++ b/python/aisim/src/aisim/runner.py
+@@ -554,6 +554,8 @@ def _materialize_afd_engine_role(
+         "kv_transfer_bytes_per_token",
+         "kv_transfer_bandwidth",
+         "kv_transfer_timing_mode",
++        "kv_transfer_fixed_overhead_ms",
++        "kv_transfer_write_amplification",
+     }
+     unknown = set(raw) - allowed
+     if unknown:
+@@ -853,7 +855,13 @@ def _materialize_afd_engine_role(
+         if type(seed) is not int or not 0 <= seed <= 0xFFFF_FFFF_FFFF_FFFF:
+             raise ValueError("aic_mtp_seed must be an unsigned 64-bit integer")
+         engine["aic_mtp_seed"] = seed
+-    for key in ("kv_transfer_bytes_per_token", "kv_transfer_bandwidth", "kv_transfer_timing_mode"):
++    for key in (
++        "kv_transfer_bytes_per_token",
++        "kv_transfer_bandwidth",
++        "kv_transfer_timing_mode",
++        "kv_transfer_fixed_overhead_ms",
++        "kv_transfer_write_amplification",
++    ):
+         if key in raw:
+             engine[key] = raw[key]
+     return {"rank": engine}
+-- 
+2.34.1
+

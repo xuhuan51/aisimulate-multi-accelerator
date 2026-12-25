@@ -1,0 +1,143 @@
+{
+  "model": {
+    "name": "Qwen3-32B-BF16",
+    "num_layers": 64,
+    "num_kv_heads": 8,
+    "head_dim": 128,
+    "dtype_bytes": 2,
+    "state_bytes_per_req": 0,
+    "logical_kv_gb_override": null
+  },
+  "anchor": {
+    "ref_tp": 2,
+    "ref_chunk": 8192,
+    "t_prefill_ref_s": 1.6495,
+    "t_decode_b1_ms": 24.768,
+    "decode_slope_ms": 1.832,
+    "prefill_tp_exp": 0.5,
+    "decode_tp_exp": 0.35,
+    "cross_node_d_ms": 2.0
+  },
+  "transport": {
+    "alpha_ms_per_op": 0.003,
+    "bw_node_gb_s": 8.2,
+    "is_layer_wise_write": true
+  },
+  "workload": {
+    "input_tokens": 8192,
+    "output_tokens": 256,
+    "concurrency": 16,
+    "requests": 32,
+    "chunk_size": 8192
+  },
+  "ranked_predictions": [
+    {
+      "topology": "2P2D (TP2/DP1)",
+      "output_throughput_tok_s": 241.46,
+      "ttft_p50_s": 5.316,
+      "ttft_mean_s": 6.514,
+      "tpot_p50_ms": 31.58,
+      "tpot_mean_ms": 30.9,
+      "wall_s": 33.93,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 2.147,
+      "t_tx_req_s": 0.262
+    },
+    {
+      "topology": "1P(TP2/DP2)+1D(TP2/DP2)",
+      "output_throughput_tok_s": 239.82,
+      "ttft_p50_s": 5.417,
+      "ttft_mean_s": 6.583,
+      "tpot_p50_ms": 31.54,
+      "tpot_mean_ms": 30.88,
+      "wall_s": 34.16,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 2.147,
+      "t_tx_req_s": 0.262
+    },
+    {
+      "topology": "2P(TP2)+1D(TP4)",
+      "output_throughput_tok_s": 237.57,
+      "ttft_p50_s": 5.024,
+      "ttft_mean_s": 6.106,
+      "tpot_p50_ms": 36.29,
+      "tpot_mean_ms": 35.24,
+      "wall_s": 34.48,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 2.147,
+      "t_tx_req_s": 0.262
+    },
+    {
+      "topology": "3P1D (TP2/DP1)",
+      "output_throughput_tok_s": 236.63,
+      "ttft_p50_s": 1.912,
+      "ttft_mean_s": 3.72,
+      "tpot_p50_ms": 46.97,
+      "tpot_mean_ms": 45.83,
+      "wall_s": 34.62,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 2.147,
+      "t_tx_req_s": 0.262
+    },
+    {
+      "topology": "1P1D (TP4/DP1)",
+      "output_throughput_tok_s": 186.82,
+      "ttft_p50_s": 11.254,
+      "ttft_mean_s": 10.844,
+      "tpot_p50_ms": 29.15,
+      "tpot_mean_ms": 28.31,
+      "wall_s": 43.85,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 2.147,
+      "t_tx_req_s": 0.262
+    },
+    {
+      "topology": "1P(TP4/DP1)+1D(TP2/DP2)",
+      "output_throughput_tok_s": 183.61,
+      "ttft_p50_s": 11.327,
+      "ttft_mean_s": 10.936,
+      "tpot_p50_ms": 28.7,
+      "tpot_mean_ms": 28.3,
+      "wall_s": 44.62,
+      "write_amp": 2.0,
+      "actual_tx_gb_per_req": 4.295,
+      "t_tx_req_s": 0.524
+    },
+    {
+      "topology": "1P(TP4)+2D(TP2)",
+      "output_throughput_tok_s": 183.24,
+      "ttft_p50_s": 10.326,
+      "ttft_mean_s": 10.447,
+      "tpot_p50_ms": 29.83,
+      "tpot_mean_ms": 30.34,
+      "wall_s": 44.71,
+      "write_amp": 2.0,
+      "actual_tx_gb_per_req": 4.295,
+      "t_tx_req_s": 0.524
+    },
+    {
+      "topology": "1P(TP2/DP1)+1D(TP2/DP3)",
+      "output_throughput_tok_s": 137.86,
+      "ttft_p50_s": 19.903,
+      "ttft_mean_s": 17.101,
+      "tpot_p50_ms": 25.35,
+      "tpot_mean_ms": 25.29,
+      "wall_s": 59.42,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 2.147,
+      "t_tx_req_s": 0.262
+    },
+    {
+      "topology": "1P3D (TP2/DP1)",
+      "output_throughput_tok_s": 137.69,
+      "ttft_p50_s": 18.855,
+      "ttft_mean_s": 16.632,
+      "tpot_p50_ms": 27.45,
+      "tpot_mean_ms": 27.27,
+      "wall_s": 59.5,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 2.147,
+      "t_tx_req_s": 0.262
+    }
+  ]
+}

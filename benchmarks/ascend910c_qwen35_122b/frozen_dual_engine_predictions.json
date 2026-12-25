@@ -1,0 +1,62 @@
+{
+  "frozen_at": "2026-12-15T10:36:30+08:00",
+  "model": "/nfs/ustc/models/Qwen3.5-122B-A10B-w8a8-mtp",
+  "calibration_provenance": {
+    "single_node_anchor_jobs": [12761, 12762],
+    "probe_1p1d_jobs": [12766, 12771],
+    "zero_reuse_note": "All anchor and (alpha, BW) parameters measured fresh from Qwen3.5-122B on Tsinghua 910C; zero parameters reused from Intern-S1 or Qwen3.5-397B.",
+    "anchor": {
+      "ref_tp": 4,
+      "ref_chunk": 8192,
+      "ref_input_tokens": 8192,
+      "t_prefill_ref_s": 0.5543,
+      "t_decode_b1_ms": 16.023,
+      "decode_slope_ms": 0.795,
+      "prefill_tp_exp": 0.50,
+      "decode_tp_exp": 0.35,
+      "kv_slots_mamba_cap": 32
+    },
+    "transport_fresh": {
+      "alpha_ms_per_op": 0.50,
+      "bw_node_gb_s": 149.0,
+      "is_layer_wise_write": false,
+      "measured_8k_tx_ms_c8192": 4.045,
+      "measured_8k_tx_ms_c1024": 3.100,
+      "measured_8k_payload_mb_total": 530.5
+    }
+  },
+  "predictions": {
+    "aisim_v016_patch20261214": {
+      "loadA_4k_1k_c16": [
+        {"rank": 1, "topology": "1P3D (TP4)", "output_throughput_tok_s": 768.04, "ttft_p50_s": 0.589, "ttft_mean_s": 0.923, "tpot_p50_ms": 19.47, "tpot_mean_ms": 19.47, "wall_s": 42.66, "write_amp": 1.0},
+        {"rank": 2, "topology": "2P2D (TP4)", "output_throughput_tok_s": 717.98, "ttft_p50_s": 0.324, "ttft_mean_s": 0.525, "tpot_p50_ms": 21.59, "tpot_mean_ms": 21.59, "wall_s": 45.64, "write_amp": 1.0},
+        {"rank": 3, "topology": "1P(TP8)+2D(TP4)", "output_throughput_tok_s": 712.13, "ttft_p50_s": 0.237, "ttft_mean_s": 0.581, "tpot_p50_ms": 21.59, "tpot_mean_ms": 21.59, "wall_s": 46.01, "write_amp": 2.0},
+        {"rank": 4, "topology": "2P(TP4)+1D(TP8)", "output_throughput_tok_s": 634.93, "ttft_p50_s": 0.343, "ttft_mean_s": 0.533, "tpot_p50_ms": 24.50, "tpot_mean_ms": 24.50, "wall_s": 51.61, "write_amp": 1.0},
+        {"rank": 5, "topology": "3P1D (TP4)", "output_throughput_tok_s": 561.11, "ttft_p50_s": 0.335, "ttft_mean_s": 0.451, "tpot_p50_ms": 27.95, "tpot_mean_ms": 27.95, "wall_s": 58.40, "write_amp": 1.0}
+      ],
+      "loadB_12k_128_c16": [
+        {"rank": 1, "topology": "3P1D (TP4)", "output_throughput_tok_s": 336.65, "ttft_p50_s": 1.295, "ttft_mean_s": 1.688, "tpot_p50_ms": 27.95, "tpot_mean_ms": 27.95, "wall_s": 12.17, "write_amp": 1.0},
+        {"rank": 2, "topology": "2P2D (TP4)", "output_throughput_tok_s": 321.16, "ttft_p50_s": 2.245, "ttft_mean_s": 2.598, "tpot_p50_ms": 21.59, "tpot_mean_ms": 21.59, "wall_s": 12.75, "write_amp": 1.0},
+        {"rank": 3, "topology": "2P(TP4)+1D(TP8)", "output_throughput_tok_s": 311.73, "ttft_p50_s": 1.886, "ttft_mean_s": 2.418, "tpot_p50_ms": 24.50, "tpot_mean_ms": 24.50, "wall_s": 13.14, "write_amp": 1.0},
+        {"rank": 4, "topology": "1P(TP8)+2D(TP4)", "output_throughput_tok_s": 242.54, "ttft_p50_s": 4.318, "ttft_mean_s": 4.088, "tpot_p50_ms": 21.59, "tpot_mean_ms": 21.59, "wall_s": 16.89, "write_amp": 2.0},
+        {"rank": 5, "topology": "1P3D (TP4)", "output_throughput_tok_s": 182.42, "ttft_p50_s": 7.502, "ttft_mean_s": 6.471, "tpot_p50_ms": 19.47, "tpot_mean_ms": 19.47, "wall_s": 22.45, "write_amp": 1.0}
+      ]
+    },
+    "general_pd_sim": {
+      "loadA_4k_1k_c16": [
+        {"rank": 1, "topology": "1P3D (TP4)", "output_throughput_tok_s": 727.77, "ttft_p50_s": 0.980, "ttft_mean_s": 1.531, "tpot_p50_ms": 19.30, "tpot_mean_ms": 19.36, "wall_s": 45.03, "write_amp": 1.0},
+        {"rank": 2, "topology": "2P2D (TP4)", "output_throughput_tok_s": 707.51, "ttft_p50_s": 0.280, "ttft_mean_s": 0.765, "tpot_p50_ms": 21.46, "tpot_mean_ms": 21.43, "wall_s": 46.31, "write_amp": 1.0},
+        {"rank": 3, "topology": "1P(TP8)+2D(TP4)", "output_throughput_tok_s": 693.21, "ttft_p50_s": 0.253, "ttft_mean_s": 0.939, "tpot_p50_ms": 21.47, "tpot_mean_ms": 21.46, "wall_s": 47.27, "write_amp": 2.0},
+        {"rank": 4, "topology": "2P(TP4)+1D(TP8)", "output_throughput_tok_s": 631.45, "ttft_p50_s": 0.280, "ttft_mean_s": 0.765, "tpot_p50_ms": 24.24, "tpot_mean_ms": 24.17, "wall_s": 51.89, "write_amp": 1.0},
+        {"rank": 5, "topology": "3P1D (TP4)", "output_throughput_tok_s": 558.71, "ttft_p50_s": 0.280, "ttft_mean_s": 0.584, "tpot_p50_ms": 27.79, "tpot_mean_ms": 27.75, "wall_s": 58.65, "write_amp": 1.0}
+      ],
+      "loadB_12k_128_c16": [
+        {"rank": 1, "topology": "3P1D (TP4)", "output_throughput_tok_s": 349.55, "ttft_p50_s": 1.663, "ttft_mean_s": 2.096, "tpot_p50_ms": 23.33, "tpot_mean_ms": 22.74, "wall_s": 11.72, "write_amp": 1.0},
+        {"rank": 2, "topology": "2P(TP4)+1D(TP8)", "output_throughput_tok_s": 270.06, "ttft_p50_s": 4.638, "ttft_mean_s": 4.206, "tpot_p50_ms": 15.75, "tpot_mean_ms": 15.52, "wall_s": 15.17, "write_amp": 1.0},
+        {"rank": 3, "topology": "2P2D (TP4)", "output_throughput_tok_s": 265.23, "ttft_p50_s": 4.422, "ttft_mean_s": 4.090, "tpot_p50_ms": 17.42, "tpot_mean_ms": 17.29, "wall_s": 15.44, "write_amp": 1.0},
+        {"rank": 4, "topology": "1P(TP8)+2D(TP4)", "output_throughput_tok_s": 195.89, "ttft_p50_s": 7.071, "ttft_mean_s": 6.057, "tpot_p50_ms": 17.03, "tpot_mean_ms": 17.28, "wall_s": 20.91, "write_amp": 2.0},
+        {"rank": 5, "topology": "1P3D (TP4)", "output_throughput_tok_s": 142.93, "ttft_p50_s": 11.080, "ttft_mean_s": 9.093, "tpot_p50_ms": 16.43, "tpot_mean_ms": 16.55, "wall_s": 28.66, "write_amp": 1.0}
+      ]
+    }
+  }
+}

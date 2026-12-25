@@ -1,0 +1,19 @@
+{
+  "name": "is1w8_T1_1p3d_tp16",
+  "mode": "blind_pd",
+  "chunk_size": 8192,
+  "context_length": 16384,
+  "mem_fraction": 0.85,
+  "graph_bs": [1, 2, 4, 8, 12, 16, 20, 24, 32],
+  "node_roles": [
+    {"role": "prefill", "tp": 16, "dp": 1, "instances": 1},
+    {"role": "decode",  "tp": 16, "dp": 1, "instances": 1},
+    {"role": "decode",  "tp": 16, "dp": 1, "instances": 1},
+    {"role": "decode",  "tp": 16, "dp": 1, "instances": 1}
+  ],
+  "workloads": [
+    {"tag": "loadA_4k_1k_c16",   "input_tokens": 4096,  "output_tokens": 1024, "concurrency": 16, "requests": 32, "seed_base": 7100},
+    {"tag": "loadB_12k_128_c16", "input_tokens": 12288, "output_tokens": 128,  "concurrency": 16, "requests": 32, "seed_base": 7200},
+    {"tag": "loadC_8k_512_c32",  "input_tokens": 8192,  "output_tokens": 512,  "concurrency": 32, "requests": 64, "seed_base": 7300}
+  ]
+}

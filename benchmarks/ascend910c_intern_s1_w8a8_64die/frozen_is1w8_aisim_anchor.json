@@ -1,0 +1,250 @@
+{
+  "frozen_at": "2026-12-16T17:14:51+08:00",
+  "model": "/nfs2/models/Intern-S1-W8A8",
+  "engine": "unified aisim v0.16 (commit 97b8561, native Rust AnchorTimingProvider + dp_prefill_lockstep + dp_decode_shared_moe)",
+  "calibration_jobs": [
+    13158,
+    13159
+  ],
+  "zero_reuse_statement": "100% fitted from scratch from 13158 (single-node TP8 anchor) + 13159 (2-node 1P1D TP8 SDMA probe). Zero parameters reused from BF16 Intern-S1 or any other model.",
+  "sdma_transfer": {
+    "kv_bytes_per_token": 192512,
+    "alpha_ms": 5.5,
+    "bw_gb_s": 450.0
+  },
+  "anchor": {
+    "type": "anchor",
+    "ref_tp": 8,
+    "ref_input_tokens": 8192,
+    "ref_chunk_size": 8192,
+    "prefill_fixed_overhead_ms": 124.4,
+    "t_prefill_ref_ms": 845.0,
+    "prefill_prefix_weight": 0.1,
+    "t_decode_b1_ms": 24.16,
+    "decode_slope_ms": 0.624,
+    "decode_ctx_ref_tokens": 512,
+    "decode_kv_ms_per_1k_tokens": 0.11,
+    "prefill_tp_exp": 0.5,
+    "decode_tp_exp": 0.35,
+    "dp_attn_sync_ms": 2.0
+  },
+  "predictions": {
+    "is1w8_T1_1p3d_tp16": {
+      "label": "T1: 64-die 1P3D (TP16) [同构重P]",
+      "topology": {
+        "prefill_workers": 1,
+        "prefill_attn_tp": 16,
+        "prefill_dp": 1,
+        "decode_workers": 3,
+        "decode_attn_tp": 16,
+        "decode_dp": 1
+      },
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 610.23,
+          "tpot_p50_ms": 22.6,
+          "ttft_p50_s": 1.14,
+          "wall_s": 53.7
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 105.98,
+          "tpot_p50_ms": 19.98,
+          "ttft_p50_s": 15.506,
+          "wall_s": 38.65
+        },
+        "loadC_8k_512_c32": {
+          "output_throughput_tok_s": 566.8,
+          "tpot_p50_ms": 25.25,
+          "ttft_p50_s": 10.383,
+          "wall_s": 57.81
+        }
+      }
+    },
+    "is1w8_T2_3p1d_tp16": {
+      "label": "T2: 64-die 3P1D (TP16) [同构重D]",
+      "topology": {
+        "prefill_workers": 3,
+        "prefill_attn_tp": 16,
+        "prefill_dp": 1,
+        "decode_workers": 1,
+        "decode_attn_tp": 16,
+        "decode_dp": 1
+      },
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 483.41,
+          "tpot_p50_ms": 31.69,
+          "ttft_p50_s": 0.797,
+          "wall_s": 67.79
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 247.13,
+          "tpot_p50_ms": 34.33,
+          "ttft_p50_s": 2.306,
+          "wall_s": 16.57
+        },
+        "loadC_8k_512_c32": {
+          "output_throughput_tok_s": 472.57,
+          "tpot_p50_ms": 50.97,
+          "ttft_p50_s": 2.51,
+          "wall_s": 69.34
+        }
+      }
+    },
+    "is1w8_T3_4p_tp8_2d_tp16": {
+      "label": "T3: 64-die 4P(TP8)+2D(TP16) [正向跨TP]",
+      "topology": {
+        "prefill_workers": 4,
+        "prefill_attn_tp": 8,
+        "prefill_dp": 1,
+        "decode_workers": 2,
+        "decode_attn_tp": 16,
+        "decode_dp": 1
+      },
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 603.43,
+          "tpot_p50_ms": 25.07,
+          "ttft_p50_s": 1.023,
+          "wall_s": 54.3
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 269.59,
+          "tpot_p50_ms": 24.75,
+          "ttft_p50_s": 3.09,
+          "wall_s": 15.19
+        },
+        "loadC_8k_512_c32": {
+          "output_throughput_tok_s": 739.04,
+          "tpot_p50_ms": 35.6,
+          "ttft_p50_s": 1.052,
+          "wall_s": 44.34
+        }
+      }
+    },
+    "is1w8_T4_2p_tp16_4d_tp8": {
+      "label": "T4: 64-die 2P(TP16)+4D(TP8) [反向跨TP纯DP4]",
+      "topology": {
+        "prefill_workers": 2,
+        "prefill_attn_tp": 16,
+        "prefill_dp": 1,
+        "decode_workers": 4,
+        "decode_attn_tp": 8,
+        "decode_dp": 1
+      },
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 542.55,
+          "tpot_p50_ms": 27.74,
+          "ttft_p50_s": 0.782,
+          "wall_s": 60.4
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 191.48,
+          "tpot_p50_ms": 26.74,
+          "ttft_p50_s": 5.642,
+          "wall_s": 21.39
+        },
+        "loadC_8k_512_c32": {
+          "output_throughput_tok_s": 704.73,
+          "tpot_p50_ms": 34.32,
+          "ttft_p50_s": 0.785,
+          "wall_s": 46.5
+        }
+      }
+    },
+    "is1w8_T5_2p_tp16_2d_tp16dp2": {
+      "label": "T5: 64-die 2P(TP16)+2D(TP16/DPA2) [单侧DPA2]",
+      "topology": {
+        "prefill_workers": 2,
+        "prefill_attn_tp": 16,
+        "prefill_dp": 1,
+        "decode_workers": 2,
+        "decode_attn_tp": 8,
+        "decode_dp": 2
+      },
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 575.72,
+          "tpot_p50_ms": 26.05,
+          "ttft_p50_s": 0.787,
+          "wall_s": 56.92
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 194.57,
+          "tpot_p50_ms": 23.88,
+          "ttft_p50_s": 5.994,
+          "wall_s": 21.05
+        },
+        "loadC_8k_512_c32": {
+          "output_throughput_tok_s": 718.26,
+          "tpot_p50_ms": 33.7,
+          "ttft_p50_s": 0.771,
+          "wall_s": 45.62
+        }
+      }
+    },
+    "is1w8_T6_4p_tp8_2d_tp16dp4": {
+      "label": "T6: 64-die 4P(TP8)+2D(TP16/DPA4) [跨TP+DPA4]",
+      "topology": {
+        "prefill_workers": 4,
+        "prefill_attn_tp": 8,
+        "prefill_dp": 1,
+        "decode_workers": 2,
+        "decode_attn_tp": 4,
+        "decode_dp": 4
+      },
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 595.48,
+          "tpot_p50_ms": 25.43,
+          "ttft_p50_s": 1.015,
+          "wall_s": 55.03
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 268.61,
+          "tpot_p50_ms": 24.17,
+          "ttft_p50_s": 3.014,
+          "wall_s": 15.25
+        },
+        "loadC_8k_512_c32": {
+          "output_throughput_tok_s": 805.14,
+          "tpot_p50_ms": 31.86,
+          "ttft_p50_s": 1.014,
+          "wall_s": 40.7
+        }
+      }
+    },
+    "is1w8_T7_2p_tp16dp2_2d_tp16dp4": {
+      "label": "T7: 64-die 2P(TP16/DPA2)+2D(TP16/DPA4) [双侧DPA]",
+      "topology": {
+        "prefill_workers": 2,
+        "prefill_attn_tp": 8,
+        "prefill_dp": 2,
+        "decode_workers": 2,
+        "decode_attn_tp": 4,
+        "decode_dp": 4
+      },
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 588.24,
+          "tpot_p50_ms": 25.45,
+          "ttft_p50_s": 0.764,
+          "wall_s": 55.71
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 187.07,
+          "tpot_p50_ms": 24.08,
+          "ttft_p50_s": 6.345,
+          "wall_s": 21.9
+        },
+        "loadC_8k_512_c32": {
+          "output_throughput_tok_s": 733.71,
+          "tpot_p50_ms": 31.36,
+          "ttft_p50_s": 1.575,
+          "wall_s": 44.66
+        }
+      }
+    }
+  }
+}

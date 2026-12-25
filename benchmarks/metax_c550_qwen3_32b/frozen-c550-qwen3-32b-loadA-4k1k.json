@@ -1,0 +1,143 @@
+{
+  "model": {
+    "name": "Qwen3-32B-BF16",
+    "num_layers": 64,
+    "num_kv_heads": 8,
+    "head_dim": 128,
+    "dtype_bytes": 2,
+    "state_bytes_per_req": 0,
+    "logical_kv_gb_override": null
+  },
+  "anchor": {
+    "ref_tp": 2,
+    "ref_chunk": 8192,
+    "t_prefill_ref_s": 1.6495,
+    "t_decode_b1_ms": 24.768,
+    "decode_slope_ms": 1.832,
+    "prefill_tp_exp": 0.5,
+    "decode_tp_exp": 0.35,
+    "cross_node_d_ms": 2.0
+  },
+  "transport": {
+    "alpha_ms_per_op": 0.003,
+    "bw_node_gb_s": 8.2,
+    "is_layer_wise_write": true
+  },
+  "workload": {
+    "input_tokens": 4096,
+    "output_tokens": 1024,
+    "concurrency": 16,
+    "requests": 32,
+    "chunk_size": 8192
+  },
+  "ranked_predictions": [
+    {
+      "topology": "1P(TP2/DP1)+1D(TP2/DP3)",
+      "output_throughput_tok_s": 414.96,
+      "ttft_p50_s": 0.957,
+      "ttft_mean_s": 4.049,
+      "tpot_p50_ms": 32.01,
+      "tpot_mean_ms": 31.82,
+      "wall_s": 78.97,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 1.074,
+      "t_tx_req_s": 0.131
+    },
+    {
+      "topology": "1P3D (TP2/DP1)",
+      "output_throughput_tok_s": 404.14,
+      "ttft_p50_s": 2.362,
+      "ttft_mean_s": 4.43,
+      "tpot_p50_ms": 32.37,
+      "tpot_mean_ms": 32.26,
+      "wall_s": 81.08,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 1.074,
+      "t_tx_req_s": 0.131
+    },
+    {
+      "topology": "2P2D (TP2/DP1)",
+      "output_throughput_tok_s": 394.77,
+      "ttft_p50_s": 0.958,
+      "ttft_mean_s": 2.399,
+      "tpot_p50_ms": 37.03,
+      "tpot_mean_ms": 36.91,
+      "wall_s": 83.01,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 1.074,
+      "t_tx_req_s": 0.131
+    },
+    {
+      "topology": "1P(TP2/DP2)+1D(TP2/DP2)",
+      "output_throughput_tok_s": 394.26,
+      "ttft_p50_s": 0.961,
+      "ttft_mean_s": 2.432,
+      "tpot_p50_ms": 37.03,
+      "tpot_mean_ms": 36.9,
+      "wall_s": 83.11,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 1.074,
+      "t_tx_req_s": 0.131
+    },
+    {
+      "topology": "1P(TP4/DP1)+1D(TP2/DP2)",
+      "output_throughput_tok_s": 384.91,
+      "ttft_p50_s": 0.849,
+      "ttft_mean_s": 3.032,
+      "tpot_p50_ms": 36.88,
+      "tpot_mean_ms": 36.7,
+      "wall_s": 85.13,
+      "write_amp": 2.0,
+      "actual_tx_gb_per_req": 2.147,
+      "t_tx_req_s": 0.262
+    },
+    {
+      "topology": "1P(TP4)+2D(TP2)",
+      "output_throughput_tok_s": 380.22,
+      "ttft_p50_s": 1.109,
+      "ttft_mean_s": 3.05,
+      "tpot_p50_ms": 37.07,
+      "tpot_mean_ms": 36.99,
+      "wall_s": 86.18,
+      "write_amp": 2.0,
+      "actual_tx_gb_per_req": 2.147,
+      "t_tx_req_s": 0.262
+    },
+    {
+      "topology": "2P(TP2)+1D(TP4)",
+      "output_throughput_tok_s": 325.21,
+      "ttft_p50_s": 0.958,
+      "ttft_mean_s": 2.4,
+      "tpot_p50_ms": 45.88,
+      "tpot_mean_ms": 45.63,
+      "wall_s": 100.76,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 1.074,
+      "t_tx_req_s": 0.131
+    },
+    {
+      "topology": "1P1D (TP4/DP1)",
+      "output_throughput_tok_s": 320.72,
+      "ttft_p50_s": 0.717,
+      "ttft_mean_s": 2.901,
+      "tpot_p50_ms": 45.63,
+      "tpot_mean_ms": 45.26,
+      "wall_s": 102.17,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 1.074,
+      "t_tx_req_s": 0.131
+    },
+    {
+      "topology": "3P1D (TP2/DP1)",
+      "output_throughput_tok_s": 295.37,
+      "ttft_p50_s": 0.956,
+      "ttft_mean_s": 1.86,
+      "tpot_p50_ms": 51.59,
+      "tpot_mean_ms": 51.45,
+      "wall_s": 110.94,
+      "write_amp": 1.0,
+      "actual_tx_gb_per_req": 1.074,
+      "t_tx_req_s": 0.131
+    }
+  ]
+}

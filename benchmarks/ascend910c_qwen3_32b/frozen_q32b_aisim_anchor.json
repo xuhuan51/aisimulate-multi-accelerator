@@ -1,0 +1,99 @@
+{
+  "frozen_at": "2026-12-15T15:09:00+08:00",
+  "model": "/nfs/models/Qwen3-32B",
+  "engine": "unified aisim v0.16 (commit 4850699, native Rust AnchorTimingProvider + SglangCore)",
+  "calibration_jobs": [
+    12854,
+    12855
+  ],
+  "anchor": {
+    "type": "anchor",
+    "ref_tp": 2,
+    "ref_input_tokens": 8192,
+    "ref_chunk_size": 8192,
+    "t_prefill_ref_ms": 1736.2,
+    "prefill_prefix_weight": 0.211,
+    "t_decode_b1_ms": 32.395,
+    "decode_slope_ms": 0.4685,
+    "decode_ctx_ref_tokens": 512,
+    "decode_kv_ms_per_1k_tokens": 0.208,
+    "prefill_tp_exp": 0.5,
+    "decode_tp_exp": 0.35
+  },
+  "transport": {
+    "alpha_ms": 0.5,
+    "bw_gb_s": 200.0,
+    "kv_bytes_per_token": 262144
+  },
+  "predictions": {
+    "q32b_blind_1p3d_tp2": {
+      "label": "1P3D (TP2)",
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 345.86,
+          "tpot_p50_ms": 38.42,
+          "ttft_p50_s": 1.928,
+          "wall_s": 94.74
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 42.4,
+          "tpot_p50_ms": 34.86,
+          "ttft_p50_s": 41.638,
+          "wall_s": 96.61
+        },
+        "loadC_8k_512_c24": {
+          "output_throughput_tok_s": 239.94,
+          "tpot_p50_ms": 40.27,
+          "ttft_p50_s": 21.224,
+          "wall_s": 102.43
+        }
+      }
+    },
+    "q32b_blind_2p_tp2_1d_tp4": {
+      "label": "2P(TP2)+1D(TP4)",
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 355.29,
+          "tpot_p50_ms": 40.98,
+          "ttft_p50_s": 1.817,
+          "wall_s": 92.23
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 81.6,
+          "tpot_p50_ms": 32.25,
+          "ttft_p50_s": 18.949,
+          "wall_s": 50.2
+        },
+        "loadC_8k_512_c24": {
+          "output_throughput_tok_s": 305.94,
+          "tpot_p50_ms": 59.24,
+          "ttft_p50_s": 1.855,
+          "wall_s": 80.33
+        }
+      }
+    },
+    "q32b_blind_3p_tp4_1d_tp2dp2": {
+      "label": "3P(TP4/DP1)+1D(TP2/DP2)",
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 358.28,
+          "tpot_p50_ms": 42.25,
+          "ttft_p50_s": 1.331,
+          "wall_s": 91.46
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 148.37,
+          "tpot_p50_ms": 45.22,
+          "ttft_p50_s": 5.381,
+          "wall_s": 27.61
+        },
+        "loadC_8k_512_c24": {
+          "output_throughput_tok_s": 364.55,
+          "tpot_p50_ms": 55.97,
+          "ttft_p50_s": 1.336,
+          "wall_s": 67.41
+        }
+      }
+    }
+  }
+}

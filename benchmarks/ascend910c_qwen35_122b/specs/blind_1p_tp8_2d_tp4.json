@@ -1,0 +1,17 @@
+{
+  "name": "blind_1p_tp8_2d_tp4",
+  "mode": "blind_pd",
+  "context_length": 16384,
+  "chunk_size": 8192,
+  "mem_fraction": 0.80,
+  "graph_bs": [1, 2, 4, 8, 12, 16, 20, 24, 32],
+  "node_roles": [
+    {"role": "prefill", "tp": 8, "max_running_requests": 32},
+    {"role": "decode", "tp": 4, "max_running_requests": 32},
+    {"role": "decode", "tp": 4, "max_running_requests": 32}
+  ],
+  "workloads": [
+    {"tag": "loadA_4k_1k_c16", "input_tokens": 4096, "output_tokens": 1024, "concurrency": 16, "requests": 32, "seed_base": 7000},
+    {"tag": "loadB_12k_128_c16", "input_tokens": 12288, "output_tokens": 128, "concurrency": 16, "requests": 32, "seed_base": 8000}
+  ]
+}

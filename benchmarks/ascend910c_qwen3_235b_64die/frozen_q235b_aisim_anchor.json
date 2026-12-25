@@ -1,0 +1,94 @@
+{
+  "frozen_at": "2026-12-15T15:39:00+08:00",
+  "model": "/nfs/models/Qwen3-235B-A22B",
+  "engine": "unified aisim v0.16 (commit 4850699, native Rust AnchorTimingProvider + SglangCore)",
+  "calibration_jobs": [
+    12862
+  ],
+  "transport_note": "Cross-model reused Ascend SDMA primitive on same image (qwen35-dual-f15691cd): alpha=0.50ms, bw=175 GB/s",
+  "anchor": {
+    "type": "anchor",
+    "ref_tp": 16,
+    "ref_input_tokens": 8192,
+    "ref_chunk_size": 8192,
+    "t_prefill_ref_ms": 915.8,
+    "prefill_prefix_weight": 0.15,
+    "t_decode_b1_ms": 20.15,
+    "decode_slope_ms": 0.978,
+    "decode_ctx_ref_tokens": 512,
+    "decode_kv_ms_per_1k_tokens": 0.05,
+    "prefill_tp_exp": 0.5,
+    "decode_tp_exp": 0.35
+  },
+  "predictions": {
+    "q235b_blind_64die_1p3d_tp16": {
+      "label": "64-die 1P3D (TP16)",
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 543.59,
+          "tpot_p50_ms": 24.97,
+          "ttft_p50_s": 1.347,
+          "wall_s": 60.28
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 82.04,
+          "tpot_p50_ms": 20.74,
+          "ttft_p50_s": 20.993,
+          "wall_s": 49.92
+        },
+        "loadC_8k_512_c32": {
+          "output_throughput_tok_s": 464.7,
+          "tpot_p50_ms": 25.69,
+          "ttft_p50_s": 16.24,
+          "wall_s": 70.51
+        }
+      }
+    },
+    "q235b_blind_64die_3p1d_tp16": {
+      "label": "64-die 3P1D (TP16)",
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 405.7,
+          "tpot_p50_ms": 37.72,
+          "ttft_p50_s": 0.975,
+          "wall_s": 80.77
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 206.85,
+          "tpot_p50_ms": 32.04,
+          "ttft_p50_s": 4.032,
+          "wall_s": 19.8
+        },
+        "loadC_8k_512_c32": {
+          "output_throughput_tok_s": 464.58,
+          "tpot_p50_ms": 60.06,
+          "ttft_p50_s": 1.011,
+          "wall_s": 70.53
+        }
+      }
+    },
+    "q235b_blind_64die_hetero_3p_tp16_1d_tp4dp4": {
+      "label": "64-die 3P(TP16)+1D(TP4/DP4)",
+      "runs": {
+        "loadA_4k_1k_c16": {
+          "output_throughput_tok_s": 570.89,
+          "tpot_p50_ms": 26.23,
+          "ttft_p50_s": 1.0,
+          "wall_s": 57.4
+        },
+        "loadB_12k_128_c16": {
+          "output_throughput_tok_s": 210.92,
+          "tpot_p50_ms": 25.0,
+          "ttft_p50_s": 4.727,
+          "wall_s": 19.42
+        },
+        "loadC_8k_512_c32": {
+          "output_throughput_tok_s": 764.21,
+          "tpot_p50_ms": 31.9,
+          "ttft_p50_s": 1.011,
+          "wall_s": 42.88
+        }
+      }
+    }
+  }
+}

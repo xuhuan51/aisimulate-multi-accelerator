@@ -1,0 +1,261 @@
+From 68ab7a06601b921f05f7a6b6441ab335a87e751b Mon Sep 17 00:00:00 2001
+From: xuhuan51 <xuhuan51@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 09:33:01 +0000
+Subject: [PATCH] feat(timing): support shared-MoE DP-Attention decode in
+ AnchorTimingProvider
+
+When SGLang runs large MoE models with --enable-dp-attention (e.g. Qwen3-235B
+TP16/DP4), attention KV is partitioned across DP ranks while MoE/FFN layers
+AllGather all tokens across the full target_tp * dp device group.
+
+Add opt-in dp_decode_shared_moe: bool (default false) to AnchorTimingConfig,
+Python TimingConfig, and compiler payload so AnchorTimingModel::predict_iteration_ms
+prices shared MoE/FFN decode using the summed decode batch across all DP ranks
+at effective_tp = target_tp * dp while keeping per-rank KV-read attention at
+target_tp.
+---
+ crates/core/src/engine/timing.rs        | 147 ++++++++++++++++++++++--
+ python/aisim/src/aisim/compiler.py      |   1 +
+ python/aisim/src/aisim/config/engine.py |   2 +
+ 3 files changed, 140 insertions(+), 10 deletions(-)
+
+diff --git a/crates/core/src/engine/timing.rs b/crates/core/src/engine/timing.rs
+index b3aeeb83..80399e86 100644
+--- a/crates/core/src/engine/timing.rs
++++ b/crates/core/src/engine/timing.rs
+@@ -1271,6 +1271,12 @@ pub struct AnchorTimingConfig {
+     /// price each group pass with lockstep FFN across `target_tp * dp` devices.
+     #[serde(default)]
+     pub dp_prefill_lockstep: bool,
++    /// When true and attention DP > 1 (e.g. large MoE with `--enable-dp-attention` where
++    /// MoE weights remain shared across `target_tp * dp` devices), price the shared MoE/FFN
++    /// decode step using the summed decode batch across all DP ranks at `target_tp * dp`,
++    /// while keeping per-rank KV-read attention priced at `target_tp`.
++    #[serde(default)]
++    pub dp_decode_shared_moe: bool,
+     /// Reserved expert-parallel size (default 1 = no EP All-to-All overhead).
+     #[serde(default = "default_one_u32")]
+     pub ep_size: u32,
+@@ -1903,13 +1909,18 @@ impl TimingModel for AnchorTimingModel {
+     }
+ 
+     fn predict_iteration_ms(&self, ranks: &[RankWork]) -> Result<Option<IterationMs>> {
+-        if !self.cfg.dp_prefill_lockstep || ranks.len() <= 1 {
++        if (!self.cfg.dp_prefill_lockstep && !self.cfg.dp_decode_shared_moe) || ranks.len() <= 1 {
+             return Ok(None);
+         }
+         let mut total_new_tokens: usize = 0;
+         let mut total_prefix_tokens: usize = 0;
++        let mut max_prefill_ms: f64 = 0.0;
++        let mut total_decode_batch: usize = 0;
+         let mut max_decode_ms: f64 = 0.0;
++        let mut max_kv_ctx_ms: f64 = 0.0;
+         let mut any_work = false;
++        let tp_factor_attn = (f64::from(self.cfg.ref_tp) / f64::from(self.resolved_tp()))
++            .powf(self.cfg.decode_tp_exp);
+         for rank in ranks {
+             if let Some(prefill) = &rank.prefill {
+                 if prefill.totals.batch_size > 0 && prefill.totals.new_tokens > 0 {
+@@ -1917,18 +1928,47 @@ impl TimingModel for AnchorTimingModel {
+                     total_new_tokens = total_new_tokens.saturating_add(prefill.totals.new_tokens);
+                     total_prefix_tokens =
+                         total_prefix_tokens.saturating_add(prefill.totals.prefix_tokens);
++                    if !self.cfg.dp_prefill_lockstep {
++                        let p_ms = self.prefill_phase_ms(
++                            prefill.totals.new_tokens,
++                            prefill.totals.prefix_tokens,
++                            self.resolved_tp(),
++                        );
++                        if p_ms > max_prefill_ms {
++                            max_prefill_ms = p_ms;
++                        }
++                    }
+                 }
+             }
+             if let Some(decode) = &rank.decode {
+                 if decode.batch_size > 0 {
+                     any_work = true;
+-                    let d_ms = self.decode_phase_ms(
+-                        decode.batch_size,
+-                        decode.mean_context_length,
+-                        false,
+-                    );
+-                    if d_ms > max_decode_ms {
+-                        max_decode_ms = d_ms;
++                    total_decode_batch = total_decode_batch.saturating_add(decode.batch_size);
++                    if self.cfg.dp_decode_shared_moe {
++                        let ctx_delta = decode
++                            .mean_context_length
++                            .saturating_sub(self.cfg.decode_ctx_ref_tokens)
++                            as f64;
++                        let kv_ms = if ctx_delta > 0.0 && self.cfg.decode_kv_ms_per_1k_tokens > 0.0 {
++                            self.cfg.decode_kv_ms_per_1k_tokens
++                                * (decode.batch_size as f64)
++                                * (ctx_delta / 1000.0)
++                                * tp_factor_attn
++                        } else {
++                            0.0
++                        };
++                        if kv_ms > max_kv_ctx_ms {
++                            max_kv_ctx_ms = kv_ms;
++                        }
++                    } else {
++                        let d_ms = self.decode_phase_ms(
++                            decode.batch_size,
++                            decode.mean_context_length,
++                            false,
++                        );
++                        if d_ms > max_decode_ms {
++                            max_decode_ms = d_ms;
++                        }
+                     }
+                 }
+             }
+@@ -1939,12 +1979,43 @@ impl TimingModel for AnchorTimingModel {
+         let dp_width = ranks.len() as u32;
+         let effective_tp = self.resolved_tp().saturating_mul(dp_width);
+         let prefill_ms = if total_new_tokens > 0 {
+-            self.prefill_phase_ms(total_new_tokens, total_prefix_tokens, effective_tp)
++            if self.cfg.dp_prefill_lockstep {
++                self.prefill_phase_ms(total_new_tokens, total_prefix_tokens, effective_tp)
++            } else {
++                max_prefill_ms
++            }
++        } else {
++            0.0
++        };
++        let decode_ms = if total_decode_batch > 0 {
++            if self.cfg.dp_decode_shared_moe {
++                let tp_factor_moe = (f64::from(self.cfg.ref_tp) / f64::from(effective_tp))
++                    .powf(self.cfg.decode_tp_exp);
++                let ep_active = self.cfg.ep_size > 1;
++                let ep_skew = if ep_active { self.cfg.ep_skew } else { 1.0 };
++                let ep_comm = if ep_active {
++                    self.cfg.ep_all2all_ms
++                } else {
++                    0.0
++                };
++                let extra_reqs = total_decode_batch.saturating_sub(1) as f64;
++                let moe_base_and_slope =
++                    (self.cfg.t_decode_b1_ms + self.cfg.decode_slope_ms * extra_reqs * ep_skew)
++                        * tp_factor_moe;
++                let cross_node = if self.cfg.target_nodes > 1 {
++                    self.cfg.cross_node_decode_ms
++                } else {
++                    0.0
++                };
++                moe_base_and_slope + max_kv_ctx_ms + cross_node + ep_comm
++            } else {
++                max_decode_ms
++            }
+         } else {
+             0.0
+         };
+         Ok(Some(IterationMs::new(
+-            prefill_ms + max_decode_ms + self.cfg.dp_attn_sync_ms,
++            prefill_ms + decode_ms + self.cfg.dp_attn_sync_ms,
+         )))
+     }
+ }
+@@ -3376,6 +3447,7 @@ pub(crate) mod tests {
+             cross_node_decode_ms: 0.0,
+             dp_attn_sync_ms: 0.0,
+             dp_prefill_lockstep: false,
++            dp_decode_shared_moe: false,
+             ep_size: 1,
+             ep_all2all_ms: 0.0,
+             ep_skew: 1.0,
+@@ -3422,6 +3494,61 @@ pub(crate) mod tests {
+         let iter = dp_model.predict_iteration_ms(&[r0, r1]).unwrap().unwrap();
+         let expected = 554.3 * (0.5_f64).powf(0.5) * 2.0 + 2.4;
+         assert!((iter.total_ms - expected).abs() < 1e-4, "got {}, expected {expected}", iter.total_ms);
++
++        // Shared-MoE DP-Attention decode sums decode batch across all DP ranks at effective TP=16
++        let mut moe_cfg = AnchorTimingConfig {
++            ref_tp: 16,
++            ref_input_tokens: 8192,
++            ref_chunk_size: 8192,
++            t_prefill_ref_ms: 915.8,
++            t_decode_b1_ms: 20.15,
++            decode_slope_ms: 0.978,
++            target_tp: Some(4),
++            target_dp: 4,
++            target_chunk_size: Some(8192),
++            target_nodes: 1,
++            prefill_tp_exp: 0.50,
++            decode_tp_exp: 0.35,
++            chunk_overhead_coeff: 0.08,
++            prefill_fixed_overhead_ms: 0.0,
++            prefill_prefix_weight: 0.15,
++            decode_ctx_ref_tokens: 512,
++            decode_kv_ms_per_1k_tokens: 0.05,
++            cross_node_decode_ms: 0.0,
++            dp_attn_sync_ms: 2.0,
++            dp_prefill_lockstep: false,
++            dp_decode_shared_moe: true,
++            ep_size: 1,
++            ep_all2all_ms: 0.0,
++            ep_skew: 1.0,
++        };
++        let moe_model = built_in_timing_model(&TimingModelConfig::Anchor(moe_cfg.clone())).unwrap();
++        let d_ranks: Vec<RankWork> = (0..4)
++            .map(|r| RankWork {
++                dp_rank: r,
++                prefill: None,
++                decode: Some(DecodeWork::new(
++                    4,
++                    4 * 4608,
++                    4608,
++                    4 * 4608,
++                    vec![4608; 4],
++                    vec![1; 4],
++                    1,
++                )),
++            })
++            .collect();
++        let moe_iter = moe_model.predict_iteration_ms(&d_ranks).unwrap().unwrap();
++        let expected_moe = (20.15 + 0.978 * 15.0) + 0.05 * 4.0 * 4.096 * (4.0_f64).powf(0.35) + 2.0;
++        assert!(
++            (moe_iter.total_ms - expected_moe).abs() < 1e-4,
++            "got {}, expected {expected_moe}",
++            moe_iter.total_ms
++        );
++        // With dp_decode_shared_moe=false and dp_prefill_lockstep=false, returns None
++        moe_cfg.dp_decode_shared_moe = false;
++        let rep_model = built_in_timing_model(&TimingModelConfig::Anchor(moe_cfg)).unwrap();
++        assert_eq!(rep_model.predict_iteration_ms(&d_ranks).unwrap(), None);
+     }
+ }
+ 
+diff --git a/python/aisim/src/aisim/compiler.py b/python/aisim/src/aisim/compiler.py
+index 3bd2df39..5c26560a 100644
+--- a/python/aisim/src/aisim/compiler.py
++++ b/python/aisim/src/aisim/compiler.py
+@@ -1373,6 +1373,7 @@ def _worker_engine_args(
+             "cross_node_decode_ms",
+             "dp_attn_sync_ms",
+             "dp_prefill_lockstep",
++            "dp_decode_shared_moe",
+             "ep_all2all_ms",
+             "ep_skew",
+         ):
+diff --git a/python/aisim/src/aisim/config/engine.py b/python/aisim/src/aisim/config/engine.py
+index 4a3e35f4..cce518d9 100644
+--- a/python/aisim/src/aisim/config/engine.py
++++ b/python/aisim/src/aisim/config/engine.py
+@@ -753,6 +753,7 @@ def _preserve_legacy_estimator_selection(cls, value):
+     cross_node_decode_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+     dp_attn_sync_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+     dp_prefill_lockstep: bool | None = None
++    dp_decode_shared_moe: bool | None = None
+     ep_size: PositiveInt | None = None
+     ep_all2all_ms: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+     ep_skew: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
+@@ -797,6 +798,7 @@ def _validate_timing(self) -> TimingConfig:
+             "cross_node_decode_ms",
+             "dp_attn_sync_ms",
+             "dp_prefill_lockstep",
++            "dp_decode_shared_moe",
+             "ep_size",
+             "ep_all2all_ms",
+             "ep_skew",

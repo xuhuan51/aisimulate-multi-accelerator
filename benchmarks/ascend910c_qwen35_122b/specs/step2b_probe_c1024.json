@@ -1,0 +1,12 @@
+{
+  "name": "step2b_probe_1p1d_c1024",
+  "mode": "probe_1p1d",
+  "context_length": 16384,
+  "chunk_size": 1024,
+  "mem_fraction": 0.80,
+  "graph_bs": [1, 2, 4, 8],
+  "node_roles": [
+    {"role": "prefill", "tp": 4, "chunk_size": 1024, "max_running_requests": 16},
+    {"role": "decode", "tp": 4, "chunk_size": 8192, "max_running_requests": 16}
+  ]
+}

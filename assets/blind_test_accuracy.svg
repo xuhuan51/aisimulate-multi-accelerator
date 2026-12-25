@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 430" width="1120" height="430" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="barCyan" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="barGreen" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="barPurple" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+    <linearGradient id="barAmber" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1120" height="430" rx="16" fill="url(#bg2)"/>
+  <rect x="1" y="1" width="1118" height="428" rx="15" fill="none" stroke="#334155" stroke-width="1.2"/>
+
+  <!-- Title -->
+  <text x="32" y="38" fill="#f8fafc" font-size="19" font-weight="700">Multi-Accelerator Hardware Validation · Throughput MAPE &amp; 64-Die Topology Selection</text>
+  <text x="32" y="59" fill="#94a3b8" font-size="12.5">SHA256-frozen blind tests across 5 model architectures (Dense, MoE, Hybrid-GDN, W8A8) on Ascend 910C &amp; MetaX C550</text>
+
+  <!-- LEFT PANEL: Throughput MAPE -->
+  <rect x="28" y="80" width="535" height="322" rx="12" fill="#172033" stroke="#334155"/>
+  <text x="48" y="108" fill="#e2e8f0" font-size="14.5" font-weight="700">A. End-to-End Throughput MAPE (Lower is Better)</text>
+  <text x="48" y="126" fill="#94a3b8" font-size="11.5">10% reference line dashed · All evaluated against live SGLang deployments</text>
+
+  <!-- Gridlines (x=250 is 0%, scale = 18px per 1%, 15% = +270 -> 520) -->
+  <line x1="250" y1="142" x2="250" y2="365" stroke="#475569" stroke-width="1"/>
+  <line x1="340" y1="142" x2="340" y2="365" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="430" y1="142" x2="430" y2="365" stroke="#10b981" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="4,4"/>
+  <line x1="520" y1="142" x2="520" y2="365" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="246" y="382" fill="#64748b" font-size="10.5">0%</text>
+  <text x="333" y="382" fill="#64748b" font-size="10.5">5%</text>
+  <text x="418" y="382" fill="#34d399" font-size="10.5" font-weight="600">10%</text>
+  <text x="508" y="382" fill="#64748b" font-size="10.5">15%</text>
+
+  <!-- Row 1: Qwen3-235B 64D 3P1D (5.92%) -->
+  <text x="48" y="165" fill="#e2e8f0" font-size="12" font-weight="600">Qwen3-235B · 64D 3P1D</text>
+  <text x="48" y="179" fill="#64748b" font-size="10.5">910C · BF16 MoE (3 pts frozen)</text>
+  <rect x="250" y="152" width="106.6" height="22" rx="4" fill="url(#barGreen)"/>
+  <text x="364" y="168" fill="#6ee7b7" font-size="12" font-weight="700">5.92%</text>
+
+  <!-- Row 2: Intern-S1 BF16 (6.84%) -->
+  <text x="48" y="206" fill="#e2e8f0" font-size="12" font-weight="600">Intern-S1 · 32–64D (5 topos)</text>
+  <text x="48" y="220" fill="#64748b" font-size="10.5">910C · BF16 MoE (v0.16 native)</text>
+  <rect x="250" y="193" width="123.1" height="22" rx="4" fill="url(#barGreen)"/>
+  <text x="380" y="209" fill="#6ee7b7" font-size="12" font-weight="700">6.84%</text>
+
+  <!-- Row 3: Qwen3-32B 910C (6.91% 8/9; 11.75% all) -->
+  <text x="48" y="247" fill="#e2e8f0" font-size="12" font-weight="600">Qwen3-32B · 910C (8/9 pts)</text>
+  <text x="48" y="261" fill="#64748b" font-size="10.5">Dense · Unseen Load C: 4.20%</text>
+  <rect x="250" y="234" width="124.4" height="22" rx="4" fill="url(#barCyan)"/>
+  <text x="382" y="250" fill="#7dd3fc" font-size="12" font-weight="700">6.91%</text>
+
+  <!-- Row 4: Qwen3-32B MetaX C550 (8.94%) -->
+  <text x="48" y="288" fill="#e2e8f0" font-size="12" font-weight="600">Qwen3-32B · MetaX C550</text>
+  <text x="48" y="302" fill="#64748b" font-size="10.5">8-GPU RDMA · 4 topos × 2 loads</text>
+  <rect x="250" y="275" width="160.9" height="22" rx="4" fill="url(#barCyan)"/>
+  <text x="418" y="291" fill="#7dd3fc" font-size="12" font-weight="700">8.94%</text>
+
+  <!-- Row 5: Intern-S1 W8A8 64D (10.41%) -->
+  <text x="48" y="329" fill="#e2e8f0" font-size="12" font-weight="600">Intern-S1 W8A8 · 64D (15 pts)</text>
+  <text x="48" y="343" fill="#64748b" font-size="10.5">910C · Cross-TP/DPA + probes</text>
+  <rect x="250" y="316" width="187.4" height="22" rx="4" fill="url(#barPurple)"/>
+  <text x="445" y="332" fill="#c4b5fd" font-size="12" font-weight="700">10.41%</text>
+
+  <!-- Row 6: Qwen3.5-122B W8A8 (10.48%) -->
+  <text x="48" y="366" fill="#e2e8f0" font-size="12" font-weight="600">Qwen3.5-122B W8A8 · 910C</text>
+  <rect x="250" y="352" width="188.6" height="19" rx="4" fill="url(#barPurple)"/>
+  <text x="446" y="366" fill="#c4b5fd" font-size="12" font-weight="700">10.48%</text>
+
+  <!-- RIGHT PANEL: 64-Die Intern-S1-W8A8 Load C Topology Winner -->
+  <rect x="582" y="80" width="510" height="322" rx="12" fill="#172033" stroke="#334155"/>
+  <text x="602" y="108" fill="#e2e8f0" font-size="14.5" font-weight="700">B. 64-Die Intern-S1-W8A8 Unseen Load C (8K/512, C=32)</text>
+  <text x="602" y="126" fill="#94a3b8" font-size="11.5">Measured throughput (tok/s) · Simulator correctly picked heterogeneous winner (+45%–48%)</text>
+
+  <!-- Scale: x=780 is 0, 700 tok/s = +280px (0.4 px per tok/s) -->
+  <line x1="780" y1="145" x2="780" y2="352" stroke="#475569" stroke-width="1"/>
+  <line x1="860" y1="145" x2="860" y2="352" stroke="#334155" stroke-dasharray="3,3"/>
+  <line x1="940" y1="145" x2="940" y2="352" stroke="#334155" stroke-dasharray="3,3"/>
+  <line x1="1020" y1="145" x2="1020" y2="352" stroke="#334155" stroke-dasharray="3,3"/>
+  <text x="776" y="368" fill="#64748b" font-size="10.5">0</text>
+  <text x="850" y="368" fill="#64748b" font-size="10.5">200</text>
+  <text x="930" y="368" fill="#64748b" font-size="10.5">400</text>
+  <text x="1010" y="368" fill="#64748b" font-size="10.5">600 tok/s</text>
+
+  <!-- T6 Winner: 623.6 tok/s -->
+  <text x="602" y="167" fill="#6ee7b7" font-size="12" font-weight="700">★ 4P(TP8)+2D(TP16/DPA4)</text>
+  <text x="602" y="181" fill="#94a3b8" font-size="10.5">Cross-TP + DPA4 · Predicted #1</text>
+  <rect x="780" y="154" width="249.4" height="24" rx="4" fill="url(#barGreen)"/>
+  <text x="1036" y="170" fill="#6ee7b7" font-size="12" font-weight="700">623.6</text>
+
+  <!-- T4: 585.4 tok/s -->
+  <text x="602" y="209" fill="#e2e8f0" font-size="12" font-weight="600">2P(TP16)+4D(TP8)</text>
+  <text x="602" y="223" fill="#64748b" font-size="10.5">Reverse Cross-TP · Best TPOT 34.5ms</text>
+  <rect x="780" y="196" width="234.2" height="24" rx="4" fill="url(#barCyan)"/>
+  <text x="1021" y="212" fill="#7dd3fc" font-size="12" font-weight="700">585.4</text>
+
+  <!-- T5: 496.4 tok/s -->
+  <text x="602" y="251" fill="#e2e8f0" font-size="12" font-weight="600">2P(TP16)+2D(TP16/DPA2)</text>
+  <text x="602" y="265" fill="#64748b" font-size="10.5">Same-TP Shared-MoE DPA2</text>
+  <rect x="780" y="238" width="198.6" height="24" rx="4" fill="url(#barPurple)"/>
+  <text x="986" y="254" fill="#c4b5fd" font-size="12" font-weight="700">496.4</text>
+
+  <!-- T2: 430.8 tok/s -->
+  <text x="602" y="293" fill="#cbd5e1" font-size="12">3P1D (TP16) Homogeneous</text>
+  <text x="602" y="307" fill="#64748b" font-size="10.5">Baseline (TPOT 51.0 ms)</text>
+  <rect x="780" y="280" width="172.3" height="24" rx="4" fill="#475569"/>
+  <text x="960" y="296" fill="#cbd5e1" font-size="12" font-weight="600">430.8</text>
+
+  <!-- T1: 422.2 tok/s -->
+  <text x="602" y="335" fill="#cbd5e1" font-size="12">1P3D (TP16) Homogeneous</text>
+  <text x="602" y="349" fill="#64748b" font-size="10.5">Baseline (TPOT 37.3 ms)</text>
+  <rect x="780" y="322" width="168.9" height="24" rx="4" fill="#475569"/>
+  <text x="956" y="338" fill="#cbd5e1" font-size="12" font-weight="600">422.2</text>
+
+  <!-- Callout footer inside right panel -->
+  <text x="602" y="390" fill="#a7f3d0" font-size="11.5">✓ 15-pt Pairwise Ranking after TP16+DPA2 probes: 26/30 overall (86.7%) · 25/26 (&gt;5% gap, 96.2%)</text>
+</svg>

@@ -1,0 +1,70 @@
+{
+  "name": "is1w8_blind_64die_3p1d_tp16",
+  "mode": "blind_pd",
+  "context_length": 16384,
+  "chunk_size": 8192,
+  "mem_fraction": 0.85,
+  "graph_bs": [
+    1,
+    2,
+    4,
+    8,
+    12,
+    16,
+    20,
+    24,
+    32
+  ],
+  "node_roles": [
+    {
+      "role": "prefill",
+      "tp": 16,
+      "dp": 1,
+      "max_running_requests": 32
+    },
+    {
+      "role": "prefill",
+      "tp": 16,
+      "dp": 1,
+      "max_running_requests": 32
+    },
+    {
+      "role": "prefill",
+      "tp": 16,
+      "dp": 1,
+      "max_running_requests": 32
+    },
+    {
+      "role": "decode",
+      "tp": 16,
+      "dp": 1,
+      "max_running_requests": 32
+    }
+  ],
+  "workloads": [
+    {
+      "tag": "loadA_4k_1k_c16",
+      "input_tokens": 4096,
+      "output_tokens": 1024,
+      "concurrency": 16,
+      "requests": 32,
+      "seed_base": 7000
+    },
+    {
+      "tag": "loadB_12k_128_c16",
+      "input_tokens": 12288,
+      "output_tokens": 128,
+      "concurrency": 16,
+      "requests": 32,
+      "seed_base": 8000
+    },
+    {
+      "tag": "loadC_8k_512_c32",
+      "input_tokens": 8192,
+      "output_tokens": 512,
+      "concurrency": 32,
+      "requests": 64,
+      "seed_base": 9000
+    }
+  ]
+}
